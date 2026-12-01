@@ -30,6 +30,7 @@
 #define NVS_KEY_TIME_ZONE_ID     "TzId"
 #define NVS_KEY_CURRENT_PAGE     "CurPage"
 #define NVS_KEY_PORTAL_WINDOW    "PortalSec"
+#define NVS_KEY_POWER_MODE       "PowerMode"
 #define NVS_KEY_NEWS_FEEDS       "NewsFeeds"
 #define NVS_KEY_STOCK_SYMBOLS    "StockSyms"
 #define NVS_KEY_PORTFOLIO_POS    "PortPos"
@@ -41,10 +42,25 @@
 #define NVS_KEY_FOCUS_SESSIONS   "FocusCycles"
 #define NVS_KEY_INDOOR_ENABLED   "IndoorEn"
 #define NVS_KEY_INDOOR_ROOM      "IndoorRoom"
+// Noise monitor (microphone sound-level page).
+#define NVS_KEY_NOISE_MODE       "NoiseMode"    // 0 = always-on, 1 = periodic
+#define NVS_KEY_NOISE_MODERATE   "NoiseModDb"   // dB at/above which level = Moderate
+#define NVS_KEY_NOISE_LOUD       "NoiseLoudDb"  // dB at/above which level = Loud
+#define NVS_KEY_NOISE_SUSTAIN    "NoiseSustain" // seconds a level must hold
+#define NVS_KEY_NOISE_COOLDOWN   "NoiseCool"    // seconds between Loud alerts
+#define NVS_KEY_NOISE_BEEP       "NoiseBeep"    // alert tone on/off
+#define NVS_KEY_NOISE_VOLUME     "NoiseVol"     // alert tone volume 0..100
+#define NVS_KEY_NOISE_CAL        "NoiseCal"     // dB SPL = dBFS + this
+#define NVS_KEY_NOISE_PERIOD_MIN "NoisePerMin"  // periodic mode: minutes between samples
+#define NVS_KEY_NOISE_SAMPLE_SEC "NoisePerSec"  // periodic mode: seconds per sample
+#define NVS_KEY_NOISE_REFRESH    "NoiseRefSec"  // always-on: dB readout refresh seconds
+#define NVS_KEY_NOISE_LOUD_MSG   "NoiseLoudMsg" // banner text shown when Loud
 // One-shot marker: set once the indoor sensor has been defaulted to enabled.
 // Lets the migration in app_config.cpp flip a previously-persisted "false"
 // exactly once, without overriding a user's later explicit choice.
 #define NVS_KEY_INDOOR_DEFAULTED "IndDoorMig"
+#define NVS_KEY_NOISE_DEFAULTED  "NoiseDefOn"   // one-time: Noise Monitor page enabled by default
+#define NVS_KEY_BLE_PASSKEY      "BlePin"       // 6-digit BLE pairing PIN for the noise app
 
 // ─── Default values (used when NVS key is absent) ─────────────────────────
 // Open-Meteo is fully free and requires no API key.
@@ -71,6 +87,7 @@
 #define DEFAULT_PAGE_TEMPLATE    0
 #define DEFAULT_ROTATE_MINUTES   0
 #define DEFAULT_PORTAL_WINDOW_SEC 30      // power-on config window; 0 = disabled
+#define DEFAULT_POWER_MODE       2        // PowerMode::Auto (awake while a USB host is attached)
 #define DEFAULT_NEWS_FEEDS       "https://feeds.bbci.co.uk/news/rss.xml,https://hnrss.org/frontpage,https://www.nasa.gov/rss/dyn/breaking_news.rss"
 #define DEFAULT_STOCK_SYMBOLS    "AAPL.US,MSFT.US,BTCUSD"
 #define DEFAULT_PORTFOLIO_POS    ""

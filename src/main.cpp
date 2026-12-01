@@ -5,5 +5,8 @@ void setup() {
 }
 
 void loop() {
-    // Never reached: DashboardApp::run() ends with deep sleep.
+    // Reached only when the power mode keeps the device awake: run() then
+    // returns after the refresh interval instead of deep sleeping, and each
+    // loop() is the next wake cycle.
+    DashboardApp::run();
 }

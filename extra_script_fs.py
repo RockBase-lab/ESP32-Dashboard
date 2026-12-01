@@ -76,13 +76,28 @@ env.AddPreAction("$BUILD_DIR/littlefs.bin", build_web_assets)
 # PlatformIO creates the LittleFS build node only when buildfs is a command-line
 # target. Create the same node for release_bin so it is a real SCons dependency
 # instead of starting a nested PlatformIO/SCons process from the release action.
+#
+# Always point MKFSTOOL at the packaged binary: the pioarduino platform
+# otherwise invokes a bare "mklittlefs", which is not on PATH, so buildfs /
+# uploadfs fail with "mklittlefs: command not found".
+# The platform's own tool-mklittlefs entry can resolve to an installer stub
+# without a binary, so fall back to the plain package in the packages dir.
+_mklittlefs_name = "mklittlefs.exe" if os.name == "nt" else "mklittlefs"
+_mklittlefs_dir = None
+for _candidate in (
+    env.PioPlatform().get_package_dir("tool-mklittlefs"),
+    os.path.join(env.subst("$PROJECT_PACKAGES_DIR"), "tool-mklittlefs"),
+):
+    if _candidate and os.path.isfile(os.path.join(_candidate, _mklittlefs_name)):
+        _mklittlefs_dir = _candidate
+        break
+if _mklittlefs_dir:
+    env.Replace(MKFSTOOL=os.path.join(_mklittlefs_dir, _mklittlefs_name))
+
 release_fs_image = None
 if "release_bin" in COMMAND_LINE_TARGETS and "buildfs" not in COMMAND_LINE_TARGETS:
-    mklittlefs_dir = env.PioPlatform().get_package_dir("tool-mklittlefs")
-    if not mklittlefs_dir:
+    if not _mklittlefs_dir:
         raise RuntimeError("tool-mklittlefs is required to build release_bin")
-    mklittlefs_name = "mklittlefs.exe" if os.name == "nt" else "mklittlefs"
-    env.Replace(MKFSTOOL=os.path.join(mklittlefs_dir, mklittlefs_name))
     release_fs_image = env.DataToBin("$BUILD_DIR/littlefs", "$PROJECT_DATA_DIR")
     env.NoCache(release_fs_image)
     AlwaysBuild(release_fs_image)

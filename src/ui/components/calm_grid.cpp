@@ -178,6 +178,25 @@ void drawPrototypePageIcon(IDrawSurface &surface, PageIconKind icon, int16_t x, 
                              static_cast<int16_t>(x + 12), static_cast<int16_t>(y + 3),
                              kDashboardBlack);
             break;
+        case PageIconKind::Sound:
+            // Speaker body + cone, then two accent sound waves.
+            surface.fillRect(x, static_cast<int16_t>(y + 5), 3, 5, kDashboardBlack);
+            surface.drawLine(static_cast<int16_t>(x + 3), static_cast<int16_t>(y + 5),
+                             static_cast<int16_t>(x + 7), static_cast<int16_t>(y + 1),
+                             kDashboardBlack);
+            surface.drawLine(static_cast<int16_t>(x + 7), static_cast<int16_t>(y + 1),
+                             static_cast<int16_t>(x + 7), static_cast<int16_t>(y + 13),
+                             kDashboardBlack);
+            surface.drawLine(static_cast<int16_t>(x + 7), static_cast<int16_t>(y + 13),
+                             static_cast<int16_t>(x + 3), static_cast<int16_t>(y + 9),
+                             kDashboardBlack);
+            surface.drawLine(static_cast<int16_t>(x + 10), static_cast<int16_t>(y + 5),
+                             static_cast<int16_t>(x + 10), static_cast<int16_t>(y + 9),
+                             kDashboardAccent);
+            surface.drawLine(static_cast<int16_t>(x + 13), static_cast<int16_t>(y + 3),
+                             static_cast<int16_t>(x + 13), static_cast<int16_t>(y + 11),
+                             kDashboardAccent);
+            break;
     }
 }
 

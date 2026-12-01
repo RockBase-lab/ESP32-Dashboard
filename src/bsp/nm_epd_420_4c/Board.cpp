@@ -6,8 +6,11 @@
 #include <esp_sleep.h>
 #include <soc/gpio_struct.h>
 
+#include <driver/usb_serial_jtag.h>
+
 #include "bsp/IBoard.h"
 #include "bsp/battery_adc.h"
+#include "drivers/audio/es8311_audio.h"
 #include "drivers/sensor/aht20/Aht20Sensor.h"
 #include "config.h"
 #include "utils/logger.h"
@@ -59,6 +62,18 @@ void removeLightSleepWakeHandlers() {
 class Board final : public IBoard {
 public:
     void init() override {
+#if ARDUINO_USB_CDC_ON_BOOT && ARDUINO_USB_MODE
+        // HWCDC's default 256-byte TX buffer overflows on a couple of long log
+        // lines; the driver then marks the host "disconnected" and silently
+        // drops all further output. Enlarge it once, before begin(), and never
+        // again: init() reruns every cycle when the power mode stays awake,
+        // and resizing deletes the live ring buffer.
+        static bool txBufferSized = false;
+        if (!txBufferSized) {
+            Serial.setTxBufferSize(4096);
+            txBufferSized = true;
+        }
+#endif
         Serial.begin(115200);
         gpio_deep_sleep_hold_dis();
         const uint8_t heldPins[] = {PIN_PA_CTRL, PIN_LORA_EN, PIN_CODEC_EN, PIN_ADC_EN,
@@ -70,9 +85,9 @@ public:
         setOutput(PIN_LORA_EN, LOW);
         setOutput(PIN_CODEC_EN, LOW);
         setOutput(PIN_ADC_EN, LOW);
-        // Audio is not implemented in this application, so the power amplifier
-        // stays disabled for the whole wake cycle. Driving it HIGH here would
-        // burn current from boot until prepareForSleep() ran.
+        // The speaker amplifier stays off for the whole wake cycle; only
+        // Es8311Audio::playTone() raises it, for the length of a noise-alert
+        // tone. Driving it HIGH here would burn current until sleep.
         setOutput(PIN_PA_CTRL, LOW);
         setOutput(PIN_TEMP_CTL, LOW);
 
@@ -101,8 +116,12 @@ public:
     uint16_t colorHighlight() const override { return GxEPD_YELLOW; }
     bool hasHighlightColor() const override { return true; }
     ISensor *getTempSensor() override { return &sensor; }
+    IAudioCodec *getAudioCodec() override { return &audio; }
 
-    void shutdownSensors() override { sensor.end(); }
+    void shutdownSensors() override {
+        sensor.end();
+        audio.end();
+    }
 
     uint32_t readBatteryMv() override {
         // Enable the gated divider, let it settle, configure the ADC, average
@@ -214,6 +233,14 @@ public:
         return timer ? LightWake::Timeout : LightWake::Other;
     }
 
+    bool usbHostConnected() const override {
+#if SOC_USB_SERIAL_JTAG_SUPPORTED
+        return usb_serial_jtag_is_connected();
+#else
+        return false;
+#endif
+    }
+
     uint8_t bootButtonPin() const override { return PIN_BOOT_BTN; }
     uint8_t apButtonPin() const override { return PIN_USER_BTN; }
     const char *boardName() const override { return "NM-EPD-420-4C"; }
@@ -221,6 +248,9 @@ public:
 private:
     EpdDriver epdAdapter;
     Aht20Sensor sensor{PIN_TEMP_SDA, PIN_TEMP_SCL, PIN_TEMP_CTL};
+    Es8311Audio audio{Es8311Pins{PIN_TEMP_SDA, PIN_TEMP_SCL, PIN_CODEC_EN, PIN_PA_CTRL,
+                                    PIN_I2S_MCLK, PIN_I2S_SCLK, PIN_I2S_LRCK,
+                                    PIN_I2S_DSIN, PIN_I2S_ASDOUT, PIN_TEMP_CTL}};
 };
 
 IBoard &getBoard() {

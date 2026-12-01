@@ -1,11 +1,14 @@
 #include <Arduino.h>
 #include <SPI.h>
 #include <GxEPD2_3C.h>
+#include "drivers/audio/es8311_audio.h"
 #include "drivers/sensor/aht20/Aht20Sensor.h"
 #include <esp_sleep.h>
 #include <driver/gpio.h>
 #include <driver/rtc_io.h>
 #include <soc/gpio_struct.h>
+
+#include <driver/usb_serial_jtag.h>
 
 #include "bsp/IBoard.h"
 #include "bsp/battery_adc.h"
@@ -55,6 +58,18 @@ static void IRAM_ATTR lightSleepWakeIsr(void *arg) {
 class Board final : public IBoard {
 public:
     void init() override {
+#if ARDUINO_USB_CDC_ON_BOOT && ARDUINO_USB_MODE
+        // HWCDC's default 256-byte TX buffer overflows on a couple of long log
+        // lines; the driver then marks the host "disconnected" and silently
+        // drops all further output. Enlarge it once, before begin(), and never
+        // again: init() reruns every cycle when the power mode stays awake,
+        // and resizing deletes the live ring buffer.
+        static bool txBufferSized = false;
+        if (!txBufferSized) {
+            Serial.setTxBufferSize(4096);
+            txBufferSized = true;
+        }
+#endif
         Serial.begin(115200);
 
         // Release GPIO hold that may have been set before the previous deep sleep,
@@ -89,9 +104,9 @@ public:
         pinMode(PIN_ADC_EN,   OUTPUT); digitalWrite(PIN_ADC_EN,   LOW);  // ADC off
 
         // Legacy control pins — idle/off states.
-        // Audio is not implemented in this application, so the power amplifier
-        // stays disabled for the whole wake cycle. Driving it HIGH here would
-        // burn current from boot until prepareForSleep() ran.
+        // The speaker amplifier stays off for the whole wake cycle; only
+        // Es8311Audio::playTone() raises it, for the length of a noise-alert
+        // tone. Driving it HIGH here would burn current until sleep.
         pinMode(PIN_PA_CTRL,  OUTPUT); digitalWrite(PIN_PA_CTRL,  LOW);  // PA off
         pinMode(PIN_LORA_NSS,  INPUT); // LoRa SPI chip-select high-Z while module is powered off
         pinMode(PIN_LORA_SCK,  INPUT); // LoRa SPI clock high-Z while module is powered off
@@ -115,8 +130,12 @@ public:
     uint16_t      colorHighlight()    const override { return GxEPD_WHITE; }
     bool          hasHighlightColor() const override { return false; }
     ISensor      *getTempSensor()   override { return &_sensor; }
+    IAudioCodec *getAudioCodec() override { return &_audio; }
 
-    void shutdownSensors() override { _sensor.end(); }
+    void shutdownSensors() override {
+        _sensor.end();
+        _audio.end();
+    }
 
     uint32_t readBatteryMv() override {
         // rev2: gated resistor-divider network — enable the ADC circuit, let it
@@ -334,6 +353,14 @@ public:
         return wake;
     }
 
+    bool usbHostConnected() const override {
+#if SOC_USB_SERIAL_JTAG_SUPPORTED
+        return usb_serial_jtag_is_connected();
+#else
+        return false;
+#endif
+    }
+
     uint8_t bootButtonPin() const override { return PIN_BOOT_BTN; }
     uint8_t apButtonPin()   const override { return PIN_AP_BTN; }
 
@@ -343,6 +370,9 @@ private:
     EpdDriver    _epd;
     // AHT20: TEMP_CTL (GPIO40) is driven HIGH in Aht20Sensor::begin().
     Aht20Sensor  _sensor{PIN_TEMP_SDA, PIN_TEMP_SCL, PIN_TEMP_CTL};
+    Es8311Audio  _audio{Es8311Pins{PIN_TEMP_SDA, PIN_TEMP_SCL, PIN_CODEC_EN, PIN_PA_CTRL,
+                                    PIN_I2S_MCLK, PIN_I2S_SCLK, PIN_I2S_LRCK,
+                                    PIN_I2S_DSIN, PIN_I2S_ASDOUT, PIN_TEMP_CTL}};
 };
 
 // ─── Singleton accessor ───────────────────────────────────────────────────

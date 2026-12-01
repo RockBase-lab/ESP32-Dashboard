@@ -27,6 +27,10 @@ jobs:
           pio test -e nm-display-420 -f test_legacy_config_migration --without-uploading --without-testing
           pio test -e nm-display-420 -f test_source_runtime_cache --without-uploading --without-testing
           pio test -e nm-epd-420-4c -f test_board_contract --without-uploading --without-testing
+          pio test -e nm-display-420 -f test_noise_monitor --without-uploading --without-testing
+          pio test -e nm-display-420 -f test_noise_render --without-uploading --without-testing
+          pio test -e nm-display-420 -f test_power_mode --without-uploading --without-testing
+          pio test -e nm-display-420 -f test_noise_ble --without-uploading --without-testing
 
       - name: Firmware build
         run: |

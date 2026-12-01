@@ -1,6 +1,7 @@
 #include "wifi_manager.h"
 
 #include <WiFi.h>
+#include <esp_wifi.h>
 #include <HTTPClient.h>
 #include <esp_sntp.h>
 #include <sys/time.h>
@@ -8,7 +9,11 @@
 
 static const char *TAG = "WifiManager";
 
-static const int CONNECT_TIMEOUT_MS  = 15000;
+// Total budget to join the network and get an IP. Some routers take well
+// over 10 s to answer DHCP, and a failure on a cold boot drops the device
+// into AP recovery mode, so err on the generous side.
+static const unsigned long CONNECT_TIMEOUT_MS     = 40000;
+static const unsigned long CONNECT_RETRY_AFTER_MS = 20000;  // one rejoin attempt
 static const int NTP_SERVER_TIMEOUT_MS = 5000;  // per-server wait
 static const int NTP_MAX_RETRIES       = 2;     // retries per server
 // Overall budget for all NTP (UDP) attempts; once exhausted we fall back to
@@ -77,21 +82,66 @@ static const HttpTimeSource HTTP_TIME_SOURCES[] = {
 };
 static const uint8_t HTTP_TIME_SRC_CNT = sizeof(HTTP_TIME_SOURCES) / sizeof(HTTP_TIME_SOURCES[0]);
 
+static const char *wifiStatusName(wl_status_t status) {
+    switch (status) {
+        case WL_IDLE_STATUS:     return "idle";
+        case WL_NO_SSID_AVAIL:   return "SSID not found";
+        case WL_SCAN_COMPLETED:  return "scan completed";
+        case WL_CONNECTED:       return "connected";
+        case WL_CONNECT_FAILED:  return "connect failed (wrong password?)";
+        case WL_CONNECTION_LOST: return "connection lost";
+        case WL_DISCONNECTED:    return "disconnected";
+        default:                 return "unknown";
+    }
+}
+
+// True once the station has joined the access point (before DHCP finishes).
+static bool wifiAssociated() {
+    wifi_ap_record_t ap;
+    return esp_wifi_sta_get_ap_info(&ap) == ESP_OK;
+}
+
 bool WifiManager::connect(const String &ssid, const String &password) {
     WiFi.mode(WIFI_STA);
+    // Full power while joining; modem sleep can stretch the DHCP exchange.
+    WiFi.setSleep(false);
     WiFi.begin(ssid.c_str(), password.c_str());
     log_i(TAG, "Connecting to %s ...", ssid.c_str());
 
-    unsigned long start = millis();
+    const unsigned long start = millis();
+    bool loggedAssociated = false;
+    bool retried = false;
     while (WiFi.status() != WL_CONNECTED) {
-        if (millis() - start > CONNECT_TIMEOUT_MS) {
-            log_e(TAG, "Connection timed out");
+        const unsigned long elapsed = millis() - start;
+        if (!loggedAssociated && wifiAssociated()) {
+            log_i(TAG, "Joined %s after %lu ms (RSSI=%d dBm, txPower=%d), waiting for an IP address (DHCP)",
+                  ssid.c_str(), elapsed, WiFi.RSSI(), static_cast<int>(WiFi.getTxPower()));
+            loggedAssociated = true;
+        }
+        if (elapsed > CONNECT_TIMEOUT_MS) {
+            log_e(TAG, "Connection timed out after %lu ms: status=%s joined=%d",
+                  elapsed, wifiStatusName(WiFi.status()), wifiAssociated() ? 1 : 0);
             return false;
+        }
+        // Halfway through with no IP: drop and rejoin once. Clears a stuck
+        // association or a lost DHCP offer without waiting for the next wake.
+        if (!retried && elapsed > CONNECT_RETRY_AFTER_MS) {
+            log_w(TAG, "No IP after %lu ms (status=%s joined=%d), retrying",
+                  elapsed, wifiStatusName(WiFi.status()), wifiAssociated() ? 1 : 0);
+            WiFi.disconnect();
+            delay(200);
+            // A marginal antenna/supply at full TX power can garble the
+            // DHCP exchange even though association succeeds; rejoin at a
+            // lower power (still ample for a typical home network).
+            WiFi.setTxPower(WIFI_POWER_11dBm);
+            WiFi.begin(ssid.c_str(), password.c_str());
+            loggedAssociated = false;
+            retried = true;
         }
         delay(250);
     }
-    log_i(TAG, "Connected, IP=%s RSSI=%d", WiFi.localIP().toString().c_str(),
-          WiFi.RSSI());
+    log_i(TAG, "Connected after %lu ms, IP=%s RSSI=%d", millis() - start,
+          WiFi.localIP().toString().c_str(), WiFi.RSSI());
     return true;
 }
 

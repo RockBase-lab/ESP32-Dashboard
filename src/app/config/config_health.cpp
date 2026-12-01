@@ -135,6 +135,10 @@ PageReadiness evaluatePage(PageId page, bool enabled, const AppConfig &cfg,
 
         case PageId::TodayInHistory:
             return ready(page, enabled, "history", "Built-in history source is available");
+
+        case PageId::NoiseMonitor:
+            return ready(page, enabled, "noise",
+                         "Uses the on-board microphone; thresholds are on the Noise page");
     }
     return PageReadiness{page, enabled, PageReadinessState::Error, "page", "Unknown page"};
 }

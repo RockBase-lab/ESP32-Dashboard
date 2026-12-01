@@ -4,7 +4,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
-static constexpr size_t APP_CONFIG_PAGE_ORDER_MAX = 19;
+#include "app/noise/noise_monitor_model.h"
+
+static constexpr size_t APP_CONFIG_PAGE_ORDER_MAX = 20;
 
 // AppConfig — flat struct holding all runtime configuration.
 //
@@ -29,6 +31,7 @@ struct AppConfig {
     int      bedTime;       // hour (24-h) to pause updates
     int      wakeTime;      // hour (24-h) to resume updates
     uint16_t portalWindowSec; // power-on web config window in seconds; 0 = disabled
+    uint8_t  powerMode;       // PowerMode: 0 battery, 1 always on, 2 auto (USB host)
 
     // Units
     String unitsTemp;    // "C" / "F"
@@ -64,7 +67,25 @@ struct AppConfig {
     uint8_t  focusSessionCount;       // Focus cycles per session.
     bool     indoorSensorEnabled;
     String   indoorRoom;
+
+    // Noise monitor (normalized via normalizeNoiseConfig on load and save).
+    uint8_t  noiseMode;               // NoiseMode
+    int      noiseModerateDb;
+    int      noiseLoudDb;
+    uint16_t noiseSustainSec;
+    uint16_t noiseCooldownSec;
+    bool     noiseBeepEnabled;
+    uint8_t  noiseBeepVolume;
+    int      noiseCalibrationDb;
+    uint16_t noisePeriodicMinutes;
+    uint16_t noisePeriodicSampleSec;
+    uint16_t noiseRefreshSec;
+    String   noiseLoudMessage;
 };
+
+// Convert between the flat AppConfig fields and the noise-monitor model.
+NoiseConfig noiseConfigFromAppConfig(const AppConfig &cfg);
+void applyNoiseConfigToAppConfig(AppConfig &cfg, const NoiseConfig &noise);
 
 // Load config from NVS into cfg. Missing keys use the defaults in nvs_table.h.
 void loadAppConfig(AppConfig &cfg);

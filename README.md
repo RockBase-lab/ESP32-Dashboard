@@ -59,6 +59,7 @@ English | [简体中文](./README_cn.md)
 - Browser-based config portal (no app needed): WiFi, location, units, timezone, sleep interval
 - Updated web config menus: `device` / `pages` / `data-source`
 - Focus clock can be configured independently (dedicated duration setting)
+- Noise monitor page (NM-EPD-420 boards): live dB reading with QUIET / MODERATE / LOUD status, sustain + cooldown alert timing, optional alert beep, always-on (USB) or periodic (battery) mode, thresholds set from the web portal. See [docs/noise-monitor.md](docs/noise-monitor.md)
 - AP config mode (long-press Boot button) — ESP32 becomes a hotspot for first-time setup
 - Power-on config window (configurable `PortalSec`, default 30 s) — after each WiFi connection the web portal stays reachable at the device IP; `0` disables it for maximum power saving
 - SNTP time synchronisation with configurable UTC offset
@@ -214,6 +215,7 @@ pio run -e nm-display-420 -t release_bin
 | Data sources | [docs/data-sources.md](docs/data-sources.md) | [docs/data-sources-zh.md](docs/data-sources-zh.md) |
 | Privacy and security | [docs/privacy-security.md](docs/privacy-security.md) | [docs/privacy-security-zh.md](docs/privacy-security-zh.md) |
 | Recovery and reflash | [docs/recovery-reflash.md](docs/recovery-reflash.md) | [docs/recovery-reflash-zh.md](docs/recovery-reflash-zh.md) |
+| Noise monitor | [docs/noise-monitor.md](docs/noise-monitor.md) | — |
 
 ### 4. First-time configuration (AP mode)
 

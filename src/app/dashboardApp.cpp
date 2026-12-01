@@ -20,6 +20,10 @@
 #include "app/source/source_runtime_cache.h"
 #include "app/time/focus_clock_controller.h"
 #include "app/time/focus_clock_model.h"
+#include "app/noise/noise_monitor_model.h"
+#include "app/noise/noise_ble_service.h"
+#include "app/noise/noise_monitor_service.h"
+#include "ui/layouts/epd_400x300/render_noise.h"
 #include "ui/ui_layout.h"
 #include "ui/components/calm_grid.h"
 #if defined(UI_LAYOUT_EPD_400x300)
@@ -36,6 +40,8 @@
 #include "app/weather/home_weather_snapshot.h"
 #endif
 #include "app/config/app_config.h"
+#include "app/power/power_mode.h"
+#include <esp_timer.h>
 #include "app/memory/capacity_profile.h"
 #include "app/weather/weather.h"
 #include "app/wifi/wifi_manager.h"
@@ -71,12 +77,38 @@ RTC_DATA_ATTR bool    DashboardApp::_apMode    = false;
 RTC_DATA_ATTR bool    DashboardApp::_restorePersistedPage = false;
 RTC_DATA_ATTR ButtonAction DashboardApp::_lastButtonAction = ButtonAction::None;
 RTC_DATA_ATTR FocusClockRuntimeState DashboardApp::_focusClockState;
+DashboardApp::AwakeWake DashboardApp::_awakeWake = DashboardApp::AwakeWake::None;
 
 namespace {
+// SoftAP credentials shared by AP setup mode and the WiFi-failure fallback AP.
+constexpr const char *kApPassword = "12345678";
+void apSsidForThisDevice(char *out, size_t len) {
+    uint8_t mac[6];
+    esp_read_mac(mac, ESP_MAC_WIFI_STA);
+    snprintf(out, len, "esp_dashboard_%02x%02x%02x", mac[3], mac[4], mac[5]);
+}
+// True while the WiFi-failure fallback SoftAP is up (display keeps running).
+bool fallbackApActive() {
+    return (WiFi.getMode() & WIFI_AP) != 0;
+}
+// Wake cause of the current cycle (real, or substituted after an awake wait).
+esp_sleep_wakeup_cause_t gCycleWakeCause = ESP_SLEEP_WAKEUP_UNDEFINED;
+// Auto power mode: how long the USB host may be absent before the device
+// gives up waiting awake and deep sleeps (rides out a brief re-enumeration).
+constexpr uint64_t kUsbHostLostGraceUs = 10ULL * 1000000ULL;
 #if defined(UI_LAYOUT_EPD_400x300)
 FinancePageSnapshot gFinanceSnapshot;
 NewsPageSnapshot gNewsSnapshot;
 #endif
+// Latest noise-monitor snapshot, rendered by the NoiseMonitor page.
+NoisePageSnapshot gNoiseSnapshot;
+// Periodic mode wakes from deep sleep for every sample; remember the last
+// Loud alert so the page can say "LAST ALERT 25 MIN AGO" across wakes.
+RTC_DATA_ATTR int64_t gNoiseLastAlertUtc = 0;
+RTC_DATA_ATTR uint32_t gNoisePeriodicAlerts = 0;
+// Full refresh after this many consecutive partial refreshes (BW panel) to
+// clear partial-update ghosting during a long always-on session.
+constexpr uint32_t kNoiseMaxConsecutivePartials = 20;
 
 constexpr uint32_t kFocusButtonPollSleepMs = 500UL;
 
@@ -362,6 +394,16 @@ uint32_t dashboardContentHash(PageId page, const WeatherClass &weather,
                 hash = fnv1aAdd(hash, scaledFloatHash(data.hourly[index].precipitation, 100.0f));
             }
         }
+    } else if (page == PageId::NoiseMonitor) {
+        hash = fnv1aAdd(hash, gNoiseSnapshot.micOk ? 1 : 0);
+        hash = fnv1aAdd(hash, gNoiseSnapshot.hasReading ? 1 : 0);
+        hash = fnv1aAdd(hash, static_cast<uint32_t>(gNoiseSnapshot.level));
+        hash = fnv1aAdd(hash, scaledFloatHash(gNoiseSnapshot.currentDb, 1.0f));
+        hash = fnv1aAdd(hash, scaledFloatHash(gNoiseSnapshot.peakDb, 1.0f));
+        hash = fnv1aAdd(hash, gNoiseSnapshot.alertCount);
+        hash = fnv1aAdd(hash, static_cast<uint32_t>(gNoiseSnapshot.moderateDb));
+        hash = fnv1aAdd(hash, static_cast<uint32_t>(gNoiseSnapshot.loudDb));
+        hash = fnv1aAddString(hash, String(gNoiseSnapshot.lastAlertText.c_str()));
     } else if (page == PageId::FocusClock) {
         hash = fnv1aAddString(hash, cfg.focusLabel);
         hash = fnv1aAdd(hash, cfg.focusMinutes);
@@ -388,6 +430,73 @@ uint32_t displayContentHash(DisplayPageState page, const WeatherClass &weather,
 
 bool isFocusDisplayPage(DisplayPageState page) {
     return !page.isHomeWeather() && page.managedPage() == PageId::FocusClock;
+}
+
+bool isNoiseDisplayPage(DisplayPageState page) {
+    return !page.isHomeWeather() && page.managedPage() == PageId::NoiseMonitor;
+}
+
+// Noise settings can change from the web page while the device is awake, so
+// mode decisions always read the stored values rather than the boot-time copy.
+NoiseConfig storedNoiseConfig() {
+    AppConfig fresh;
+    loadAppConfig(fresh);
+    return noiseConfigFromAppConfig(fresh);
+}
+
+std::string noiseAgoText(uint32_t seconds) {
+    if (seconds < 60) {
+        return "JUST NOW";
+    }
+    if (seconds < 3600) {
+        return std::to_string(seconds / 60) + " MIN AGO";
+    }
+    if (seconds < 48UL * 3600UL) {
+        return std::to_string(seconds / 3600) + " H AGO";
+    }
+    return std::to_string(seconds / 86400UL) + " DAYS AGO";
+}
+
+// Build the page snapshot from a live service status.
+//   periodic = true: the reading is the Leq of the sample window and the level
+//   is classified from it (a window that raised an alert always shows LOUD).
+NoisePageSnapshot buildNoiseSnapshot(const NoiseLiveStatus &live, const NoiseConfig &noise,
+                                     bool micOk, bool distinctHighlight, bool periodic,
+                                     int64_t nowUtc) {
+    NoisePageSnapshot snapshot;
+    snapshot.micOk = micOk;
+    snapshot.hasReading = micOk && live.sampleCount > 0;
+    snapshot.moderateDb = noise.moderateDb;
+    snapshot.loudDb = noise.loudDb;
+    snapshot.loudMessage = noise.loudMessage;
+    snapshot.distinctHighlight = distinctHighlight;
+    snapshot.peakDb = live.peakDb;
+    snapshot.averageDb = live.averageDb;
+    if (periodic) {
+        snapshot.currentDb = live.averageDb;
+        snapshot.level = live.alertCount > 0
+            ? NoiseLevel::Loud
+            : classifyNoiseLevel(live.averageDb, noise, NoiseLevel::Quiet);
+        snapshot.alertCount = gNoisePeriodicAlerts;
+        snapshot.modeText = "SAMPLED " + std::to_string(noise.periodicSampleSec) + " S EVERY " +
+                            std::to_string(noise.periodicMinutes) + " MIN";
+    } else {
+        // Show the ~1 s smoothed level: a single 125 ms window is too jumpy
+        // for a reading that may stay on an e-paper panel for minutes.
+        snapshot.currentDb = live.sampleCount > 0 ? live.smoothedDb : live.currentDb;
+        snapshot.level = live.level;
+        snapshot.alertCount = live.alertCount;
+        snapshot.modeText = "LIVE, ALERT AFTER " + std::to_string(noise.sustainSec) + " S";
+    }
+    if (!periodic && live.hasAlerted) {
+        snapshot.lastAlertText = "LAST ALERT " + noiseAgoText(live.secondsSinceAlert);
+    } else if (gNoiseLastAlertUtc > 0 && nowUtc >= gNoiseLastAlertUtc) {
+        snapshot.lastAlertText =
+            "LAST ALERT " + noiseAgoText(static_cast<uint32_t>(nowUtc - gNoiseLastAlertUtc));
+    } else {
+        snapshot.lastAlertText = "NO ALERTS";
+    }
+    return snapshot;
 }
 
 bool ensureRuntimeCacheFsMounted() {
@@ -1059,6 +1168,13 @@ void waitForButtonRelease(uint8_t pin, uint32_t maxMs) {
 // Held < 2 s → SHORT_PRESS (stay-awake); held ≥ 2 s → LONG_PRESS (AP mode).
 void DashboardApp::_detectWakeup() {
     esp_sleep_wakeup_cause_t cause = esp_sleep_get_wakeup_cause();
+    if (_awakeWake != AwakeWake::None) {
+        // The previous cycle stayed awake (power mode): behave exactly like
+        // the deep-sleep wake it replaced.
+        cause = _awakeWake == AwakeWake::Boot ? ESP_SLEEP_WAKEUP_EXT0 : ESP_SLEEP_WAKEUP_TIMER;
+        _awakeWake = AwakeWake::None;
+    }
+    gCycleWakeCause = cause;
     bool isBootWake = (cause == ESP_SLEEP_WAKEUP_EXT0);
 
     _lastButtonAction = ButtonAction::None;
@@ -1115,12 +1231,9 @@ void DashboardApp::_initHardware(IBoard &board, bool coldBoot) {
 // ═════════════════════════════════════════════════════════════════════════════
 // Starts a SoftAP + web portal, blocks for kApTimeoutMs, then restarts.
 void DashboardApp::_enterApMode(IBoard &board) {
-    uint8_t mac[6];
-    esp_read_mac(mac, ESP_MAC_WIFI_STA);
     char apSsid[32];
-    snprintf(apSsid, sizeof(apSsid), "esp_dashboard_%02x%02x%02x",
-             mac[3], mac[4], mac[5]);
-    const char *apPassword = "12345678";
+    apSsidForThisDevice(apSsid, sizeof(apSsid));
+    const char *apPassword = kApPassword;
 
     log_i(TAG, "Entering AP config mode: SSID=%s", apSsid);
     WifiManager apWifi;
@@ -1184,12 +1297,9 @@ bool DashboardApp::_connectAndSync(IBoard &board, WifiManager &wifi, const AppCo
     }
     log_i(TAG, "Connecting WiFi: %s", cfg.wifiSsid.c_str());
     if (!wifi.connect(cfg.wifiSsid, cfg.wifiPassword)) {
-        log_e(TAG, "WiFi connection failed");
-        if (++_failCount >= kMaxFetchRetries) {
-            _failCount = 0;
-            _showErrorPage(board, "WiFi Error", "Could not connect to network.");
-        }
-        log_w(TAG, "Fail %d/%d — will retry on next wake", _failCount, kMaxFetchRetries);
+        // No error page: the caller brings up the fallback AP and keeps the
+        // current page on screen.
+        log_e(TAG, "WiFi connection failed — will retry on next wake");
         return false;
     }
     log_i(TAG, "WiFi connected, syncing time (UTC%+d)", cfg.utcOffset);
@@ -1425,6 +1535,10 @@ void DashboardApp::_renderDashboardPage(IBoard &board, PageManager &pageManager,
                 renderHomePrintPage(surface, homeWeatherSnapshot, homeWeatherPalette,
                                     pageNumber, pageCount, chrome.ipText, chrome);
                 break;
+            case PageId::NoiseMonitor:
+                renderNoiseMonitorPage(surface, gNoiseSnapshot, pageNumber, pageCount,
+                                       chrome.ipText, chrome);
+                break;
             default:
                 break;
         }
@@ -1580,7 +1694,14 @@ DisplayPageState DashboardApp::_runFocusClockSession(IBoard &board, PageManager 
             ? std::min<uint32_t>(static_cast<uint32_t>(secondsUntilRefresh * 1000LL),
                                  kFocusButtonPollSleepMs)
             : 1UL;
-        const LightWake wake = board.timerOnlyLightSleepMs(sleepMs);
+        // Light sleep also drops the native USB port; skip it when the
+        // power mode keeps the device awake.
+        LightWake wake = LightWake::Timeout;
+        if (_stayAwakeNow(board, cfg)) {
+            delay(sleepMs);
+        } else {
+            wake = board.timerOnlyLightSleepMs(sleepMs);
+        }
         const int64_t wakeUtc = static_cast<int64_t>(time(nullptr));
         const uint32_t wakeMs = millis();
         const bool userPressed = isPressedPin(board.apButtonPin());
@@ -1632,6 +1753,283 @@ DisplayPageState DashboardApp::_runFocusClockSession(IBoard &board, PageManager 
     }
 
     return currentPage;
+}
+
+// ═════════════════════════════════════════════════════════════════════════════
+// Noise monitor — periodic sample (battery mode)
+// ═════════════════════════════════════════════════════════════════════════════
+// Samples the microphone for periodicSampleSec, leaves the result in
+// gNoiseSnapshot for the next render and powers the codec back down. Sustain /
+// cooldown alerts (and the beep) fire live during the window.
+void DashboardApp::_measureNoiseOnce(IBoard &board) {
+    const NoiseConfig noise = storedNoiseConfig();
+    NoiseMonitorService &service = noiseMonitorService();
+    const bool started = service.start(board.getAudioCodec(), noise);
+    const int64_t startUtc = static_cast<int64_t>(time(nullptr));
+    NoiseLiveStatus live;
+    if (started) {
+        log_i(TAG, "Noise periodic sample: %u s", static_cast<unsigned>(noise.periodicSampleSec));
+        const uint32_t startMs = millis();
+        while (millis() - startMs < static_cast<uint32_t>(noise.periodicSampleSec) * 1000UL) {
+            delay(50);
+        }
+        live = service.status();
+        service.stop();
+        if (live.alertCount > 0) {
+            gNoisePeriodicAlerts += live.alertCount;
+            gNoiseLastAlertUtc = startUtc + static_cast<int64_t>(live.uptimeSec) -
+                                 static_cast<int64_t>(live.secondsSinceAlert);
+        }
+        log_i(TAG, "Noise periodic result: leq=%.1f peak=%.1f alerts=%lu samples=%lu",
+              live.averageDb, live.peakDb, static_cast<unsigned long>(live.alertCount),
+              static_cast<unsigned long>(live.sampleCount));
+    }
+    gNoiseSnapshot = buildNoiseSnapshot(live, noise, started, board.hasHighlightColor(),
+                                        /*periodic=*/true, static_cast<int64_t>(time(nullptr)));
+}
+
+// ═════════════════════════════════════════════════════════════════════════════
+// Noise monitor — always-on session (USB power)
+// ═════════════════════════════════════════════════════════════════════════════
+// Keeps the device awake on the Noise page: the sampling task measures
+// continuously, the panel redraws on level changes and every refreshSec
+// (60-300 s), and the web portal stays reachable so thresholds can be
+// tuned live. BOOT/USER short presses leave the page (the newly selected page
+// is rendered before returning), USER long press clears the statistics, BOOT
+// long press opens AP setup. Also returns when the mode is switched to
+// periodic from the web page, so the caller can fall through to deep sleep.
+DisplayPageState DashboardApp::_runNoiseMonitorSession(IBoard &board, PageManager &pageManager,
+                                                       DisplayPageState currentPage,
+                                                       WeatherClass &weather,
+                                                       CalendarPageSnapshot &calendarSnapshot,
+                                                       PageSyncRequirements &completedRequirements,
+                                                       const AppConfig &cfg,
+                                                       String &localIP,
+                                                       const CapacityProfile &capacity) {
+    if (!isNoiseDisplayPage(currentPage)) {
+        return currentPage;
+    }
+    AppConfig liveCfg = cfg;
+    NoiseConfig noise = storedNoiseConfig();
+    applyNoiseConfigToAppConfig(liveCfg, noise);
+    if (noise.mode != NoiseMode::AlwaysOn) {
+        return currentPage;
+    }
+
+    savePersistedDisplayPage(currentPage);  // power loss → come back here
+    NoiseMonitorService &service = noiseMonitorService();
+    const bool micOk = service.start(board.getAudioCodec(), noise);
+
+    // Keep the settings page reachable for the whole session: on the
+    // configured network when possible, otherwise on the fallback SoftAP.
+    // Monitoring and the display never wait on the network.
+    bool connectedHere = false;
+    if (WiFi.status() != WL_CONNECTED && !fallbackApActive()) {
+        if (liveCfg.wifiSsid.length() > 0) {
+            WifiManager sessionWifi;
+            connectedHere = sessionWifi.connect(liveCfg.wifiSsid, liveCfg.wifiPassword);
+        }
+        if (!connectedHere) {
+            log_w(TAG, "Noise session: WiFi unavailable, starting fallback AP");
+            _startFallbackAp(liveCfg, localIP);
+        }
+    }
+    if (WiFi.status() == WL_CONNECTED) {
+        localIP = WiFi.localIP().toString();
+        if (!fallbackApActive()) {
+            WiFi.setSleep(true);
+        }
+    }
+    const bool networkUp = WiFi.status() == WL_CONNECTED || fallbackApActive();
+    WebServer webServer;
+    const bool ownsWebServer = networkUp && !webServer.isRunning();
+    if (ownsWebServer) {
+        webServer.start();
+    }
+    // BLE for the Android app: live level without WiFi, settings and
+    // commands after pairing with the PIN shown on the page.
+    char bleName[24];
+    {
+        uint8_t mac[6];
+        esp_read_mac(mac, ESP_MAC_WIFI_STA);
+        snprintf(bleName, sizeof(bleName), "NoiseMon-%02x%02x%02x", mac[3], mac[4], mac[5]);
+    }
+    const bool bleOk = micOk && noiseBleService().start(bleName);
+    log_i(TAG, "Noise session: mic=%d web=%s http://%s/ ble=%s", micOk ? 1 : 0,
+          networkUp ? "on" : "off", localIP.c_str(), bleOk ? bleName : "off");
+
+    auto finish = [&]() {
+        noiseBleService().stop();
+        service.setSilenceButtonPin(-1);
+        service.stop();
+        if (ownsWebServer) {
+            webServer.stop();
+        }
+        if (connectedHere) {
+            WiFi.disconnect(true);
+            WiFi.mode(WIFI_OFF);
+        }
+    };
+
+    const bool partialPanel = board.epd().supportsPartialRefresh();
+    uint32_t batteryMv = board.readBatteryMv();
+    uint32_t lastBatteryMs = millis();
+
+    auto renderNoise = [&](const NoiseLiveStatus &live, bool preferPartial) {
+        const int64_t nowUtc = static_cast<int64_t>(time(nullptr));
+        if (millis() - lastBatteryMs > 60000UL) {
+            batteryMv = board.readBatteryMv();
+            lastBatteryMs = millis();
+        }
+        gNoiseSnapshot = buildNoiseSnapshot(live, noise, micOk, board.hasHighlightColor(),
+                                            /*periodic=*/false, nowUtc);
+        if (bleOk) {
+            gNoiseSnapshot.pairingText = "BT PIN " + std::to_string(NoiseBleService::passkey());
+        }
+        const auto chrome = buildChromeContext(liveCfg, nowUtc, localIP, batteryMv);
+        _renderDisplayPage(board, pageManager, currentPage, nowUtc, weather, calendarSnapshot,
+                           liveCfg, localIP, chrome, preferPartial);
+        gDashboardRtcPageState = snapshotDisplayRtcState(
+            pageManager, currentPage, nowUtc,
+            displayContentHash(currentPage, weather, liveCfg, localIP, nowUtc, batteryMv));
+    };
+
+    if (!micOk) {
+        // Show the failure once and hand control back; looping here would keep
+        // the device awake for nothing.
+        renderNoise(NoiseLiveStatus(), false);
+        finish();
+        return currentPage;
+    }
+
+    // Let the microphone settle before the first render: the first windows
+    // after codec power-up read near silence (a bogus "2 dB" stayed on the
+    // 4-color panel). ~1 s of readings, capped at 4 s.
+    const uint32_t waitStart = millis();
+    while (service.status().sampleCount < 8 && millis() - waitStart < 4000UL) {
+        delay(25);
+    }
+
+    const uint8_t bootPin = board.bootButtonPin();
+    const uint8_t userPin = board.apButtonPin();
+    configureButtonInput(bootPin);
+    configureButtonInput(userPin);
+    waitForButtonRelease(bootPin, 3000UL);
+    waitForButtonRelease(userPin, 3000UL);
+
+    // BOOT silences warning beeps; the sampling task polls it so a press is
+    // caught even during a long e-paper refresh.
+    service.setSilenceButtonPin(bootPin == 0xFF ? -1 : static_cast<int>(bootPin));
+
+    ButtonController buttons;
+    uint32_t seenGeneration = NoiseMonitorService::settingsGeneration();
+    // Redraw when the level changes (alert reached / back to normal) and
+    // every refreshSec (60-300 s) otherwise.
+    NoiseRenderInputs view;
+    uint32_t consecutivePartials = 0;
+    bool forceRender = true;
+
+    while (true) {
+        // Settings saved from the web page: reload thresholds (the service was
+        // already updated by the API handler) and redraw the scale.
+        if (NoiseMonitorService::settingsGeneration() != seenGeneration) {
+            seenGeneration = NoiseMonitorService::settingsGeneration();
+            noise = storedNoiseConfig();
+            applyNoiseConfigToAppConfig(liveCfg, noise);
+            service.applyConfig(noise);
+            if (noise.mode != NoiseMode::AlwaysOn) {
+                log_i(TAG, "Noise session: switched to periodic mode, leaving session");
+                finish();
+                return currentPage;
+            }
+            forceRender = true;
+        }
+
+        // On the fallback AP the station keeps retrying the configured
+        // network in the background; pick up the new address when it joins.
+        if (fallbackApActive() && WiFi.status() == WL_CONNECTED &&
+            localIP != WiFi.localIP().toString()) {
+            localIP = WiFi.localIP().toString();
+            log_i(TAG, "Noise session: joined %s in the background, IP=%s (AP stays up)",
+                  liveCfg.wifiSsid.c_str(), localIP.c_str());
+            forceRender = true;  // show the new address in the footer
+        }
+
+        const NoiseLiveStatus live = service.status();
+        view.level = live.level;
+        view.nowMs = millis();
+        view.refreshSec = noise.refreshSec;
+        view.force = forceRender;
+        if (noiseShouldRender(view)) {
+            const bool usePartial = view.hasRendered && partialPanel &&
+                                    consecutivePartials < kNoiseMaxConsecutivePartials;
+            renderNoise(live, usePartial);
+            consecutivePartials = usePartial ? consecutivePartials + 1 : 0;
+            view.hasRendered = true;
+            view.shownLevel = live.level;
+            view.lastRenderMs = millis();
+            forceRender = false;
+        }
+
+        const uint32_t nowMs = millis();
+        ButtonAction action = ButtonAction::None;
+        if (bootPin != 0xFF) {
+            action = buttons.update(ButtonId::Boot, isPressedPin(bootPin), nowMs);
+        }
+        if (action == ButtonAction::None && userPin != 0xFF) {
+            action = buttons.update(ButtonId::User, isPressedPin(userPin), nowMs);
+        }
+        if (action == ButtonAction::None) {
+            delay(20);
+            continue;
+        }
+        // BOOT short press while warning beeps play (or just silenced by the
+        // sampling task) silences them instead of changing the page.
+        if (action == ButtonAction::NextPage) {
+            const uint32_t silencedAt = NoiseMonitorService::lastSilenceMs();
+            if (service.status().beeping ||
+                (silencedAt != 0 && millis() - silencedAt < 5000UL)) {
+                service.requestSilence();
+                log_i(TAG, "Noise session: BOOT silenced the warning beeps");
+                continue;
+            }
+        }
+        _lastButtonAction = action;
+        log_i(TAG, "Noise session button action: %s", buttonActionName(action));
+
+        if (action == ButtonAction::OpenConfig || action == ButtonAction::RecoveryAp) {
+            finish();
+            _apMode = true;
+            _enterApMode(board);  // never returns
+            return currentPage;
+        }
+        if (action == ButtonAction::SyncCurrent) {
+            service.requestStatsReset();
+            delay(200);  // let the task apply it before the redraw
+            forceRender = true;
+            continue;
+        }
+        if (action == ButtonAction::NextPage || action == ButtonAction::PreviousPage) {
+            const DisplayPageState selectedPage =
+                applyButtonDisplayPageAction(pageManager, currentPage, action);
+            if (isNoiseDisplayPage(selectedPage)) {
+                continue;  // only one enabled page
+            }
+            finish();
+            const bool online = WiFi.status() == WL_CONNECTED;
+            _ensurePageData(board, selectedPage, weather, calendarSnapshot,
+                            completedRequirements, liveCfg, localIP, capacity, online);
+            const int64_t nowUtc = static_cast<int64_t>(time(nullptr));
+            batteryMv = board.readBatteryMv();
+            const auto chrome = buildChromeContext(liveCfg, nowUtc, localIP, batteryMv);
+            _renderDisplayPage(board, pageManager, selectedPage, nowUtc, weather,
+                               calendarSnapshot, liveCfg, localIP, chrome);
+            gDashboardRtcPageState = snapshotDisplayRtcState(
+                pageManager, selectedPage, nowUtc,
+                displayContentHash(selectedPage, weather, liveCfg, localIP, nowUtc, batteryMv));
+            return selectedPage;
+        }
+    }
 }
 
 void DashboardApp::_showErrorPage(IBoard &board, const char *title, const char *msg) {
@@ -1742,6 +2140,17 @@ DisplayPageState DashboardApp::_runInteractiveWindow(IBoard &board, PageManager 
         const DisplayPageState selectedPage = applyButtonDisplayPageAction(pageManager, currentPage, action);
         if (action == ButtonAction::NextPage || action == ButtonAction::PreviousPage) {
             currentPage = selectedPage;
+            if (isNoiseDisplayPage(selectedPage)) {
+                if (storedNoiseConfig().mode == NoiseMode::AlwaysOn) {
+                    currentPage = _runNoiseMonitorSession(board, pageManager, selectedPage,
+                                                          weather, calendarSnapshot,
+                                                          completedRequirements, cfg, localIP,
+                                                          capacity);
+                    lastActivityMs = millis();
+                    continue;
+                }
+                _measureNoiseOnce(board);
+            }
             _ensurePageData(board, selectedPage, weather, calendarSnapshot,
                             completedRequirements, cfg, localIP, capacity,
                             networkAvailable);
@@ -1873,6 +2282,20 @@ DisplayPageState DashboardApp::_runConfigWindow(IBoard &board, PageManager &page
         const DisplayPageState selectedPage = applyButtonDisplayPageAction(pageManager, currentPage, action);
         if (action == ButtonAction::NextPage || action == ButtonAction::PreviousPage) {
             currentPage = selectedPage;
+            if (isNoiseDisplayPage(selectedPage)) {
+                if (storedNoiseConfig().mode == NoiseMode::AlwaysOn) {
+                    // The config window's web server keeps running inside the
+                    // session (it only stops servers it started itself).
+                    currentPage = _runNoiseMonitorSession(board, pageManager, selectedPage,
+                                                          weather, calendarSnapshot,
+                                                          completedRequirements, cfg, localIP,
+                                                          capacity);
+                    lastActivityMs = millis();
+                    delay(20);
+                    continue;
+                }
+                _measureNoiseOnce(board);
+            }
             _ensurePageData(board, selectedPage, weather, calendarSnapshot,
                             completedRequirements, cfg, localIP, capacity, true);
             const int64_t nowUtc = static_cast<int64_t>(time(nullptr));
@@ -1896,19 +2319,92 @@ DisplayPageState DashboardApp::_runConfigWindow(IBoard &board, PageManager &page
 }
 
 void DashboardApp::_enterScheduledSleep(IBoard &board, uint64_t deepSleepUs,
-                                        DisplayPageState currentPage) {
+                                        DisplayPageState currentPage, const AppConfig &cfg) {
     const bool stored = savePersistedDisplayPage(currentPage);
-    log_i(TAG, "Entering deep sleep: deepTimer=%llu us currentPage=%ld stored=%d",
+    const PowerMode powerMode = powerModeFromValue(cfg.powerMode);
+    const bool usbHost = board.usbHostConnected();
+    const bool stayAwake = shouldStayAwake(powerMode, usbHost);
+    log_i(TAG, "%s: timer=%llu us currentPage=%ld stored=%d power=%s usbHost=%d",
+          stayAwake ? "Waiting awake (no sleep)" : "Entering deep sleep",
           static_cast<unsigned long long>(deepSleepUs),
           static_cast<long>(storedValueForDisplayPage(currentPage)),
-          stored);
+          stored, powerModeName(powerMode), usbHost ? 1 : 0);
     board.epd().hibernate();
     WiFi.disconnect(true);
     WiFi.mode(WIFI_OFF);
     // Belt-and-braces: make sure nothing the render path opened (sensors in
     // particular) is still energised when we go down.
     board.shutdownSensors();
+    if (stayAwake) {
+        _waitAwake(board, deepSleepUs, powerMode);
+        return;
+    }
     board.deepSleep(deepSleepUs);
+}
+
+void DashboardApp::_startFallbackAp(const AppConfig &cfg, String &localIP) {
+    if (fallbackApActive()) {
+        localIP = WiFi.softAPIP().toString();
+        return;
+    }
+    char apSsid[32];
+    apSsidForThisDevice(apSsid, sizeof(apSsid));
+    // AP+STA: serve the portal on our own network while the station keeps
+    // retrying the configured one in the background.
+    WiFi.disconnect();
+    WiFi.mode(WIFI_AP_STA);
+    const IPAddress apIP(192, 168, 4, 1);
+    WiFi.softAPConfig(apIP, apIP, IPAddress(255, 255, 255, 0));
+    const bool apOk = WiFi.softAP(apSsid, kApPassword);
+    if (cfg.wifiSsid.length() > 0) {
+        WiFi.setAutoReconnect(true);
+        WiFi.begin(cfg.wifiSsid.c_str(), cfg.wifiPassword.c_str());
+    }
+    localIP = WiFi.softAPIP().toString();
+    log_i(TAG, "Fallback AP %s: SSID=%s key=%s portal=http://%s/ (retrying %s in background)",
+          apOk ? "up" : "FAILED", apSsid, kApPassword, localIP.c_str(),
+          cfg.wifiSsid.c_str());
+}
+
+bool DashboardApp::_stayAwakeNow(IBoard &board, const AppConfig &cfg) {
+    return shouldStayAwake(powerModeFromValue(cfg.powerMode), board.usbHostConnected());
+}
+
+void DashboardApp::_waitAwake(IBoard &board, uint64_t waitUs, PowerMode mode) {
+    const uint8_t bootPin = board.bootButtonPin();
+    if (bootPin != 0xFF) {
+        configureButtonInput(bootPin);
+    }
+    const uint64_t startUs = static_cast<uint64_t>(esp_timer_get_time());
+    uint64_t usbLostSinceUs = 0;
+    for (;;) {
+        const uint64_t nowUs = static_cast<uint64_t>(esp_timer_get_time());
+        const uint64_t elapsedUs = nowUs - startUs;
+        if (waitUs > 0 && elapsedUs >= waitUs) {
+            log_i(TAG, "Awake wait done: starting next cycle");
+            _awakeWake = AwakeWake::Timer;
+            return;
+        }
+        if (bootPin != 0xFF && digitalRead(bootPin) == LOW) {
+            log_i(TAG, "Awake wait: BOOT pressed");
+            _awakeWake = AwakeWake::Boot;
+            return;
+        }
+        if (mode == PowerMode::Auto) {
+            if (board.usbHostConnected()) {
+                usbLostSinceUs = 0;
+            } else if (usbLostSinceUs == 0) {
+                usbLostSinceUs = nowUs;
+            } else if (nowUs - usbLostSinceUs >= kUsbHostLostGraceUs) {
+                const uint64_t remainingUs =
+                    waitUs == 0 ? 0 : (waitUs > elapsedUs ? waitUs - elapsedUs : 1);
+                log_i(TAG, "USB host gone: deep sleeping for the remaining %llu us",
+                      static_cast<unsigned long long>(remainingUs));
+                board.deepSleep(remainingUs);  // does not return
+            }
+        }
+        delay(50);
+    }
 }
 
 // ═════════════════════════════════════════════════════════════════════════════
@@ -1922,7 +2418,7 @@ void DashboardApp::run() {
     delay(kSerialSettleMs);
 
     log_i(TAG, "=== ESP32-Dashboard starting (cause=%d, cold=%d, fails=%d) ===",
-          (int)esp_sleep_get_wakeup_cause(), _coldBoot, _failCount);
+          (int)gCycleWakeCause, _coldBoot, _failCount);
     const bool hasPsram = psramFound();
     const size_t psramBytes = ESP.getPsramSize();
     const CapacityProfile capacity = detectCapacity(hasPsram, psramBytes);
@@ -1940,6 +2436,10 @@ void DashboardApp::run() {
 
     AppConfig cfg;
     loadAppConfig(cfg);
+    // Create the noise service (and its mutex) on the main task before any
+    // web server can reach it from the async TCP task.
+    (void)noiseMonitorService();
+    const NoiseConfig bootNoise = noiseConfigFromAppConfig(cfg);
     log_i(TAG, "Config: ssid=%s  lat=%s  lon=%s  utcOffset=%+d  lang=%s  sleep=%dmin",
           cfg.wifiSsid.c_str(), cfg.lat.c_str(), cfg.lon.c_str(),
           cfg.utcOffset, cfg.language.c_str(), cfg.sleepDuration);
@@ -1948,9 +2448,22 @@ void DashboardApp::run() {
     const DisplayPageState persistedPage = loadPersistedDisplayPage(settings);
     const bool forceFocusRestore =
         _focusClockState.active && isFocusDisplayPage(persistedPage);
+    // A wall-mounted always-on noise sign must come back to its page after a
+    // power cut, not to the default home page.
+    const bool forceNoiseRestore =
+        isNoiseDisplayPage(persistedPage) && bootNoise.mode == NoiseMode::AlwaysOn;
     DisplayPageState displayPage = selectStartupDisplayPage(persistedPage, settings,
                                                             _restorePersistedPage,
-                                                            forceFocusRestore);
+                                                            forceFocusRestore ||
+                                                                forceNoiseRestore);
+#if defined(UI_LAYOUT_EPD_400x300)
+    // Power-up (not a wake from sleep): the Noise Monitor is the default
+    // screen whenever its page is enabled.
+    if (!_restorePersistedPage && !forceFocusRestore &&
+        (settings.enabledMask & pageMask(PageId::NoiseMonitor)) != 0) {
+        displayPage = DisplayPageState::managed(PageId::NoiseMonitor);
+    }
+#endif
     if (!displayPage.isHomeWeather()) {
         displayPage = DisplayPageState::managed(pageManager.restoreStoredPage(displayPage.managedPage()));
     } else {
@@ -1958,6 +2471,10 @@ void DashboardApp::run() {
     }
     const bool focusActiveStartup =
         _focusClockState.active && isFocusDisplayPage(displayPage);
+    const bool noiseAlwaysOnStartup =
+        isNoiseDisplayPage(displayPage) && bootNoise.mode == NoiseMode::AlwaysOn;
+    const bool noisePeriodicStartup =
+        isNoiseDisplayPage(displayPage) && bootNoise.mode == NoiseMode::Periodic;
     log_i(TAG, "Startup page: %ld persisted=%ld restore=%d focusRestore=%d",
           static_cast<long>(storedValueForDisplayPage(displayPage)),
           static_cast<long>(storedValueForDisplayPage(persistedPage)),
@@ -1989,21 +2506,45 @@ void DashboardApp::run() {
         log_i(TAG, "Focus Clock active startup: skipping WiFi connect and data sync");
     } else {
         if (!_connectAndSync(board, wifi, cfg)) {
-        log_w(TAG, "WiFi failed — entering AP mode for recovery");
-            _enterApMode(board); // never returns after kApTimeoutMs
-            return;
+            // Never block on the network: bring up the SoftAP for the portal
+            // and keep the display running. Pages that need fresh weather
+            // keep their last image this cycle; everything else (the noise
+            // monitor in particular) carries on offline.
+            log_w(TAG, "WiFi failed — fallback AP, display continues");
+            _startFallbackAp(cfg, localIP);
+            dataOk = noiseAlwaysOnStartup || !syncReq.weather;
+        } else {
+            dataOk = _fetchData(board, weather, cfg, localIP, syncReq.weather);
         }
-
-        dataOk = _fetchData(board, weather, cfg, localIP, syncReq.weather);
     }
 
     if (!dataOk) {
+        if (fallbackApActive() && cfg.portalWindowSec > 0) {
+            // Offline with nothing new to draw: still give the portal its
+            // window on the fallback AP so WiFi settings can be fixed.
+            WebServer apPortal;
+            apPortal.start();
+            log_i(TAG, "Fallback AP portal open: http://%s/ for %u s",
+                  localIP.c_str(), static_cast<unsigned>(cfg.portalWindowSec));
+            uint32_t lastActivityMs = millis();
+            const uint32_t windowMs = static_cast<uint32_t>(cfg.portalWindowSec) * 1000UL;
+            const uint32_t openedMs = millis();
+            while (millis() - lastActivityMs < windowMs &&
+                   millis() - openedMs < 10UL * 60UL * 1000UL) {
+                const uint32_t webMs = apPortal.lastActivityMs();
+                if (static_cast<int32_t>(webMs - lastActivityMs) > 0) {
+                    lastActivityMs = webMs;
+                }
+                delay(50);
+            }
+            apPortal.stop();
+        }
         wifi.disconnect();
         log_i(TAG, "WiFi disconnected");
         log_i(TAG, "Sleeping for %d minutes", cfg.sleepDuration);
         _enterScheduledSleep(board,
                              static_cast<uint64_t>(cfg.sleepDuration) * 60ULL * 1000000ULL,
-                             displayPage);
+                             displayPage, cfg);
         return;
     }
 
@@ -2030,6 +2571,9 @@ void DashboardApp::run() {
     if (!focusActiveStartup) {
         markSyncRequirementsCompleted(completedRequirements, syncReq);
     }
+    if (noisePeriodicStartup) {
+        _measureNoiseOnce(board);  // sample first so this wake renders the result
+    }
     const uint32_t contentHash = displayContentHash(displayPage, weather, cfg, localIP,
                                                     nowUtc, batteryMv);
     RenderInputs renderInput;
@@ -2043,7 +2587,11 @@ void DashboardApp::run() {
 
     RenderCoordinator renderCoordinator;
     const RenderDecision renderDecision = renderCoordinator.decide(renderInput);
-    if (renderDecision.shouldRender) {
+    if (noiseAlwaysOnStartup) {
+        // The session renders as soon as the first reading arrives; drawing a
+        // placeholder first would cost an extra full refresh on colour panels.
+        log_i(TAG, "Initial render deferred to the noise session");
+    } else if (renderDecision.shouldRender) {
         _renderDisplayPage(board, pageManager, displayPage, nowUtc, weather, calendarSnapshot,
                            cfg, localIP, chrome);
         gDashboardRtcPageState = snapshotDisplayRtcState(pageManager, displayPage, nowUtc, contentHash);
@@ -2058,10 +2606,15 @@ void DashboardApp::run() {
                                                          previousRtcPageState.lastContentHash);
     }
     DisplayPageState finalPage = displayPage;
-    if (isFocusDisplayPage(displayPage) &&
+    if (noiseAlwaysOnStartup) {
+        finalPage = _runNoiseMonitorSession(board, pageManager, displayPage, weather,
+                                            calendarSnapshot, completedRequirements, cfg,
+                                            localIP, capacity);
+    }
+    if (isFocusDisplayPage(finalPage) &&
         focusClockSessionIsActive(focusClockConfigFromAppConfig(cfg), _focusClockState,
                                   static_cast<int64_t>(time(nullptr)))) {
-        finalPage = _runFocusClockSession(board, pageManager, displayPage, weather,
+        finalPage = _runFocusClockSession(board, pageManager, finalPage, weather,
                                           calendarSnapshot, cfg, localIP);
         finalPage = _runInteractiveWindow(board, pageManager, finalPage, weather,
                                           calendarSnapshot, completedRequirements,
@@ -2069,20 +2622,31 @@ void DashboardApp::run() {
     } else if (cfg.portalWindowSec > 0) {
         // Online profile: keep WiFi associated (modem sleep) and serve the
         // web portal for the configured window; buttons stay active too.
-        WiFi.setSleep(true);
-        finalPage = _runConfigWindow(board, pageManager, displayPage, weather,
+        // (Modem sleep is not allowed while the fallback SoftAP is up.)
+        if (!fallbackApActive()) {
+            WiFi.setSleep(true);
+        }
+        finalPage = _runConfigWindow(board, pageManager, finalPage, weather,
                                      calendarSnapshot, completedRequirements,
                                      cfg, localIP, capacity);
     } else {
         // Offline profile: radios off, awake button window until idle.
         wifi.disconnect();
         log_i(TAG, "WiFi disconnected");
-        finalPage = _runInteractiveWindow(board, pageManager, displayPage, weather,
+        finalPage = _runInteractiveWindow(board, pageManager, finalPage, weather,
                                           calendarSnapshot, completedRequirements,
                                           cfg, localIP, capacity, false);
     }
-    log_i(TAG, "Sleeping for %d minutes", cfg.sleepDuration);
+    // The Noise page in periodic mode wakes on its own sample interval.
+    int sleepMinutes = cfg.sleepDuration;
+    if (isNoiseDisplayPage(finalPage)) {
+        const NoiseConfig noise = storedNoiseConfig();
+        if (noise.mode == NoiseMode::Periodic) {
+            sleepMinutes = noise.periodicMinutes;
+        }
+    }
+    log_i(TAG, "Sleeping for %d minutes", sleepMinutes);
     _enterScheduledSleep(board,
-                         static_cast<uint64_t>(cfg.sleepDuration) * 60ULL * 1000000ULL,
-                         finalPage);
+                         static_cast<uint64_t>(sleepMinutes) * 60ULL * 1000000ULL,
+                         finalPage, cfg);
 }

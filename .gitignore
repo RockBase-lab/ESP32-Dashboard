@@ -9,3 +9,5 @@ release/
 .codex_tmp/
 .codex/
 .pio_core/
+.DS_Store
+__pycache__/

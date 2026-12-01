@@ -3,6 +3,7 @@
 #include <Adafruit_GFX.h>
 #include <stdint.h>
 
+#include "drivers/audio/IAudioCodec.h"
 #include "drivers/sensor/ISensor.h"
 #include "utils/light_wake.h"
 
@@ -74,6 +75,11 @@ public:
     // before reading and end() it immediately afterwards.
     virtual ISensor *getTempSensor() = 0;
 
+    // Optional microphone/speaker codec (noise monitor); nullptr if absent.
+    // Like the temp sensor it starts powered DOWN: callers begin() it and must
+    // end() it before sleeping. shutdownSensors() also powers it down.
+    virtual IAudioCodec *getAudioCodec() { return nullptr; }
+
     // Power down every board-controlled peripheral that is not needed for
     // rendering: sensors, radios, codecs, amplifiers. Idempotent, and safe to
     // call at any point. Callers use this to guarantee a known-off state before
@@ -107,6 +113,11 @@ public:
     // Timer-only light sleep. Used by page-local modes that poll buttons after
     // waking instead of allowing a GPIO wake to escape into global handling.
     virtual LightWake timerOnlyLightSleepMs(uint32_t maxMs) = 0;
+
+    // True while a USB host (a computer) is talking to the native USB port.
+    // Used by PowerMode::Auto. A wall charger is not detectable: these boards
+    // have no VBUS sense pin. Boards without native USB return false.
+    virtual bool usbHostConnected() const { return false; }
 
     // GPIO pin numbers for physical buttons (external pull-up, pressed = LOW).
     // Returns 0xFF if this board does not have the button.

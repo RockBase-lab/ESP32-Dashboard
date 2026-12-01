@@ -76,7 +76,8 @@ h1 { font-size: 30px; line-height: 1.12; margin: 0 0 6px; letter-spacing: 0; }
 .btn:hover { border-color: var(--rb-primary-hover); }
 .btn.primary:hover { background: var(--rb-primary-hover); }
 .btn.danger { color: #fff; border-color: #ff4d4f66; background: #3a2228; }
-.grid { display: grid; grid-template-columns: repeat(12, 1fr); gap: 14px; }
+.grid { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 14px; }
+.grid > * { min-width: 0; }
 .span-12 { grid-column: span 12; }
 .span-8 { grid-column: span 8; }
 .span-6 { grid-column: span 6; }
@@ -139,7 +140,39 @@ input:focus, select:focus, textarea:focus { border-color: var(--rb-primary); box
 .toast.error { border-left-color: var(--rb-danger); }
 .toast-title { font-weight: 800; margin-bottom: 4px; }
 .toast-msg { color: var(--rb-muted); font-size: 13px; line-height: 1.4; }
+.noise-live { display: grid; grid-template-columns: minmax(200px, 260px) 1fr; gap: 18px; align-items: center; }
+.noise-reading { text-align: center; padding: 10px 0; }
+.noise-db { font-size: 64px; font-weight: 800; line-height: 1; color: #fff; font-variant-numeric: tabular-nums; }
+.noise-unit { color: var(--rb-muted); font-size: 13px; margin-top: 4px; }
+.noise-level { display: inline-block; margin-top: 12px; padding: 7px 16px; border-radius: 999px; font-weight: 800; letter-spacing: .06em; border: 2px solid currentColor; }
+.noise-level.QUIET { color: var(--rb-success); }
+.noise-level.MODERATE { color: #f5c542; }
+.noise-level.LOUD { color: #fff; background: var(--rb-danger); border-color: var(--rb-danger); }
+.noise-level.IDLE { color: var(--rb-muted); }
+.noise-meter { position: relative; height: 26px; border-radius: 6px; overflow: hidden; border: 1px solid #ffffff2e; background: #1f9e7f55; }
+.noise-zone { position: absolute; top: 0; bottom: 0; }
+.noise-zone.moderate { background: #f5c54299; }
+.noise-zone.loud { background: #ff4d4fb3; }
+.noise-needle { position: absolute; top: -3px; bottom: -3px; width: 4px; margin-left: -2px; background: #fff; box-shadow: 0 0 0 1px #000; transition: left .3s; }
+.noise-ticks { position: relative; height: 18px; margin-top: 4px; color: var(--rb-muted); font-size: 12px; }
+.noise-ticks span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+.noise-ticks span:first-child { transform: none; }
+.noise-ticks span:last-child { transform: translateX(-100%); }
+.noise-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-top: 16px; }
+.range-row { display: grid; grid-template-columns: 1fr 84px; gap: 10px; align-items: center; }
+.range-row input[type=range] { padding: 0; accent-color: var(--rb-primary); }
+.noise-banner { border: 1px solid #f5c54266; background: #f5c5421a; color: var(--rb-text); border-radius: 8px; padding: 12px 14px; margin-bottom: 14px; display: flex; gap: 12px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+.noise-banner.hidden { display: none; }
+.field-error { grid-column: 2; color: var(--rb-danger); font-size: 12px; min-height: 0; }
 @media (max-width: 900px) {
+  .noise-live { grid-template-columns: 1fr; }
+  .top { gap: 10px; padding: 0 12px; }
+  .brand { min-width: 0; }
+  .brand-title { font-size: 14px; }
+  .brand-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .range-row { grid-template-columns: minmax(0, 1fr) 72px; }
+  .noise-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .field-error { grid-column: 1; }
   .app { display: block; }
   .hamb { display: inline-grid; place-items: center; }
   .side { transform: translateX(-105%); transition: transform .2s; z-index: 30; }
@@ -173,6 +206,7 @@ input:focus, select:focus, textarea:focus { border-color: var(--rb-primary); box
   <nav class="nav">
     <button class="active" data-page="device" onclick="showPage('device', this)"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="5" width="16" height="12" rx="2"/><path d="M8 21h8M12 17v4"/></svg>Device</button>
     <button data-page="pages" onclick="showPage('pages', this)"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>Pages</button>
+    <button data-page="noise" onclick="showPage('noise', this)"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 10v4h4l5 4V6L8 10H4z"/><path d="M16.5 9a4 4 0 0 1 0 6M19 6.5a8 8 0 0 1 0 11"/></svg>Noise</button>
     <button data-page="sources" onclick="showPage('sources', this)"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="8" cy="6" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="10" cy="18" r="2"/></svg>Data Sources</button>
     <button data-page="logs" onclick="showPage('logs', this)"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 6h13M8 12h13M8 18h13"/><path d="M3 6h.01M3 12h.01M3 18h.01"/></svg>Logs</button>
   </nav>
@@ -200,6 +234,114 @@ input:focus, select:focus, textarea:focus { border-color: var(--rb-primary); box
       <div class="panel span-12">
         <div class="panel-head"><div class="panel-title">Required Setup</div><button class="btn" onclick="showPage('sources')">Open Sources</button></div>
         <div class="panel-body" id="requiredSetup"></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="page" id="page-noise">
+    <div class="hero">
+      <div>
+        <h1>Noise Monitor</h1>
+        <p class="lead">Sound-level alerts from the on-board microphone. The display shows QUIET, MODERATE or LOUD; a level must hold for the sustain time before it changes. Warning beeps start at Moderate and speed up as the room gets louder. Press BOOT on the device (or Silence here) to stop them until the room is quiet again.</p>
+      </div>
+      <div class="actions">
+        <button class="btn" onclick="silenceNoise()">Silence</button>
+        <button class="btn" onclick="testNoiseBeep()">Test Beep</button>
+        <button class="btn primary" onclick="saveNoise()">Save Noise Settings</button>
+      </div>
+    </div>
+    <div class="noise-banner hidden" id="noisePageOff">
+      <span>The Noise Monitor page is turned off, so the device will not show it or measure.</span>
+      <button class="btn primary" onclick="enableNoisePage()">Turn On Page</button>
+    </div>
+    <div class="noise-banner hidden" id="noiseBle">
+      <span id="noiseBleText"></span>
+    </div>
+    <div class="noise-banner hidden" id="noiseUnsupported">
+      <span>This board has no microphone codec. Noise monitoring needs an NM-EPD-420 board.</span>
+    </div>
+    <div class="grid">
+      <div class="panel span-12">
+        <div class="panel-head"><div class="panel-title">Live Level</div><div class="panel-actions"><span class="pill" id="noiseLiveState">Loading…</span><button class="btn primary" id="noiseLearnBtn" onclick="learnQuietRoom()" title="Keep the room as quiet as it normally is. The device listens for 30 s, then sets Moderate 2 dB and Loud 6 dB above the quiet level.">Set From Quiet Room (30 s)</button><button class="btn" onclick="resetNoiseStats()">Reset Stats</button></div></div>
+        <div class="panel-body">
+          <div class="noise-live">
+            <div class="noise-reading">
+              <div class="noise-db" id="noiseDb">--</div>
+              <div class="noise-unit">dB SPL (approx.)</div>
+              <div class="noise-level IDLE" id="noiseLevel">IDLE</div>
+            </div>
+            <div>
+              <div class="noise-meter" id="noiseMeter">
+                <div class="noise-zone moderate" id="noiseZoneModerate"></div>
+                <div class="noise-zone loud" id="noiseZoneLoud"></div>
+                <div class="noise-needle" id="noiseNeedle" style="display:none"></div>
+              </div>
+              <div class="noise-ticks" id="noiseTicks"></div>
+              <div class="noise-stats">
+                <div class="stat"><div class="num" id="noisePeak">--</div><div class="label">Peak dB</div></div>
+                <div class="stat"><div class="num" id="noiseAvg">--</div><div class="label">Average (Leq) dB</div></div>
+                <div class="stat"><div class="num" id="noiseAlerts">0</div><div class="label">Loud alerts</div></div>
+                <div class="stat"><div class="num" id="noiseLastAlert">—</div><div class="label">Last alert</div></div>
+              </div>
+            </div>
+          </div>
+          <p class="hint" id="noiseLiveHint">Live readings appear while the device shows the Noise Monitor page in always-on mode.</p>
+        </div>
+      </div>
+
+      <div class="panel span-6">
+        <div class="panel-head"><div class="panel-title">Alert Thresholds</div></div>
+        <div class="field-note" id="noiseLearnNote" style="padding:0 16px">Tip: <b>Set From Quiet Room</b> (in the Live Level panel above) listens for 30 s and fills these in for you.</div>
+        <div class="panel-body form-grid">
+          <label for="n_moderate">Moderate at (dB)</label>
+          <div class="range-row"><input type="range" id="n_moderate_r" min="30" max="119" oninput="syncNoiseRange('moderate', this.value)"><input type="number" id="n_moderate" min="30" max="119" oninput="syncNoiseRange('moderate', this.value)"></div>
+          <div class="field-note">At or above this level the display shows MODERATE (getting loud). Typical: 50–60 dB for offices and libraries.</div>
+          <label for="n_loud">Loud at (dB)</label>
+          <div class="range-row"><input type="range" id="n_loud_r" min="31" max="120" oninput="syncNoiseRange('loud', this.value)"><input type="number" id="n_loud" min="31" max="120" oninput="syncNoiseRange('loud', this.value)"></div>
+          <div class="field-note">At or above this level the display shows LOUD and the alert fires. Typical: 65–75 dB.</div>
+          <div class="field-error" id="noiseThresholdError"></div>
+          <label for="n_message">Loud message</label><input id="n_message" maxlength="32" placeholder="PLEASE KEEP IT DOWN">
+          <div class="field-note">Shown on the display while LOUD. Up to 32 plain ASCII characters.</div>
+        </div>
+      </div>
+
+      <div class="panel span-6">
+        <div class="panel-head"><div class="panel-title">Timing &amp; Sound</div></div>
+        <div class="panel-body form-grid">
+          <label for="n_sustain">Sustain (seconds)</label><input type="number" id="n_sustain" min="0" max="60">
+          <div class="field-note">How long a level must hold before the display changes. Filters out claps and door slams. 0 = react immediately.</div>
+          <label for="n_cooldown">Cooldown (seconds)</label><input type="number" id="n_cooldown" min="0" max="3600">
+          <div class="field-note">Minimum time between counted Loud alerts (shown in the statistics). It does not affect the beeping. 0 = count once per loud episode.</div>
+          <label for="n_beep">Warning beeps</label><select id="n_beep"><option value="true">On</option><option value="false">Off</option></select>
+          <div class="field-note">Beeps while the level is Moderate or Loud: every 3 s at the Moderate threshold, every 1 s at Loud, and up to twice a second when it is 10 dB louder still.</div>
+          <label for="n_volume">Beep volume (%)</label>
+          <div class="range-row"><input type="range" id="n_volume_r" min="0" max="100" oninput="$('n_volume').value=this.value"><input type="number" id="n_volume" min="0" max="100" oninput="$('n_volume_r').value=this.value"></div>
+        </div>
+      </div>
+
+      <div class="panel span-6">
+        <div class="panel-head"><div class="panel-title">Power Mode</div></div>
+        <div class="panel-body form-grid">
+          <label for="n_mode">Mode</label>
+          <select id="n_mode" onchange="renderNoiseModeFields()"><option value="always-on">Always-on (USB power)</option><option value="periodic">Periodic (battery)</option></select>
+          <div class="field-note" id="noiseModeNote"></div>
+          <label for="n_refresh" class="noise-always">Display refresh (s)</label><input type="number" id="n_refresh" class="noise-always" min="60" max="300" step="10">
+          <div class="field-note noise-always">How often the screen refreshes while the level stays the same, from 60 to 300 s (default 60). The screen also refreshes right away when the level reaches Moderate or Loud and when it returns to Quiet.</div>
+          <label for="n_period" class="noise-periodic">Sample every (min)</label><input type="number" id="n_period" class="noise-periodic" min="1" max="120">
+          <label for="n_sample" class="noise-periodic">Sample length (s)</label><input type="number" id="n_sample" class="noise-periodic" min="3" max="60">
+          <div class="field-note noise-periodic">Each wake listens for this long, shows the average level, then sleeps. Alerts fire only if the sustain time fits inside the sample. Events between samples are missed.</div>
+        </div>
+      </div>
+
+      <div class="panel span-6">
+        <div class="panel-head"><div class="panel-title">Calibration</div></div>
+        <div class="panel-body form-grid">
+          <label for="n_cal">Offset (dB)</label><input type="number" id="n_cal" min="40" max="160">
+          <div class="field-note">dB SPL = microphone dBFS + offset. Default 100 is a starting estimate; calibrate against a sound-level meter or a phone meter app.</div>
+          <label for="n_ref">Reference reads</label>
+          <div class="range-row"><input type="number" id="n_ref" min="20" max="130" placeholder="e.g. 45"><button class="btn" onclick="applyNoiseReference()">Match</button></div>
+          <div class="field-note">With the monitor running, hold a reference meter next to the device, type its reading and press Match. Then save.</div>
+        </div>
       </div>
     </div>
   </section>
@@ -332,7 +474,7 @@ input:focus, select:focus, textarea:focus { border-color: var(--rb-primary); box
     </div>
     <div class="grid">
       <div class="panel span-6"><div class="panel-head"><div class="panel-title">WiFi</div></div><div class="panel-body form-grid"><label>SSID</label><input id="d_WifiSSID"><label>Password</label><input id="d_WifiPSWD" type="password" placeholder="Leave unchanged"></div></div>
-      <div class="panel span-6"><div class="panel-head"><div class="panel-title">Schedule</div></div><div class="panel-body form-grid"><label>Refresh minutes</label><input id="d_SleepMin" type="number" min="1"><label>Bed hour</label><input id="d_BedTime" type="number" min="0" max="23"><label>Wake hour</label><input id="d_WakeTime" type="number" min="0" max="23"><label>Config window sec</label><input id="d_PortalSec" type="number" min="0" max="600"></div></div>
+      <div class="panel span-6"><div class="panel-head"><div class="panel-title">Schedule</div></div><div class="panel-body form-grid"><label>Refresh minutes</label><input id="d_SleepMin" type="number" min="1"><label>Bed hour</label><input id="d_BedTime" type="number" min="0" max="23"><label>Wake hour</label><input id="d_WakeTime" type="number" min="0" max="23"><label>Config window sec</label><input id="d_PortalSec" type="number" min="0" max="600"><label>Power</label><select id="d_PowerMode"><option value="2">Auto: stay awake when a computer is on USB</option><option value="1">Always on: never sleep (USB power)</option><option value="0">Battery: sleep between refreshes</option></select><div class="field-note">Auto can only detect a computer, not a wall charger. Choose Always on when the device runs from a USB power adapter.</div></div></div>
       <div class="panel span-6"><div class="panel-head"><div class="panel-title">Display</div></div><div class="panel-body form-grid"><label>Time format</label><select id="d_TimeFmt"><option value="%H:%M">24-hour</option><option value="%I:%M %p">12-hour</option></select><label>Date format</label><select id="d_DateFmt"><option value="%a, %B %e">Mon, July 20</option><option value="%Y/%m/%d">2026/07/20</option><option value="%Y-%m-%d">2026-07-20</option></select><label>Language</label><select id="d_Language"><option value="en_US">English</option><option value="zh_CN">Chinese</option></select></div></div>
       <div class="panel span-6"><div class="panel-head"><div class="panel-title">Units</div></div><div class="panel-body form-grid"><label>Temperature</label><select id="d_UnitsTemp"><option value="C">Celsius</option><option value="F">Fahrenheit</option></select><div class="field-note">Applies to Weather Home, Weather Today, Weekly Weather, and Indoor Climate / 同步所有温度页面。</div><label>Pressure</label><select id="d_UnitsPres"><option value="hPa">hPa</option><option value="inHg">inHg</option><option value="mmHg">mmHg</option></select><label>Distance</label><select id="d_UnitsDist"><option value="km">km</option><option value="mi">miles</option></select></div></div>
       <div class="panel span-6"><div class="panel-head"><div class="panel-title">Timezone</div></div><div class="panel-body form-grid"><label>City</label><select id="d_TzCity" onchange="applyDeviceTzCity()"></select><label>IANA timezone</label><input id="d_TzId" placeholder="Asia/Shanghai"><div class="field-note">Format: IANA ID exactly as in the city list (case-sensitive, e.g. Europe/Berlin). Only zones from the list work — the device has no full timezone database. "UTC+1" style is NOT supported; for UTC+1 pick Berlin or Paris. Sets both the device clock offset and the Home timezone used by page headers. / 格式：与城市列表完全一致的 IANA ID（区分大小写，如 Europe/Berlin）。设备没有完整时区数据库，仅支持列表内的时区；不支持 "UTC+1" 写法，UTC+1 请选择 Berlin 或 Paris。保存时同时写入设备时钟偏移与页眉 Home 时区。</div></div></div>
@@ -599,8 +741,207 @@ function showPage(name, el) {
   if (btn) btn.classList.add('active');
   $('side').classList.remove('open');
   if (name === 'sources') loadSources();
+  if (name === 'noise') loadNoise(); else stopNoisePolling();
 }
 function toggleSidebar() { $('side').classList.toggle('open'); }
+
+// ─── Noise monitor ──────────────────────────────────────────────────────────
+var noiseTimer = null;
+function stopNoisePolling() { if (noiseTimer) { clearTimeout(noiseTimer); noiseTimer = null; } }
+function noisePageVisible() { return $('page-noise').classList.contains('active'); }
+function noiseThresholds() {
+  return { moderate: parseInt(getVal('n_moderate'), 10), loud: parseInt(getVal('n_loud'), 10) };
+}
+function noiseScale() {
+  var t = noiseThresholds();
+  var lo = Math.min(30, (isNaN(t.moderate) ? 34 : t.moderate) - 10);
+  var hi = Math.min(120, Math.max(100, (isNaN(t.loud) ? 37 : t.loud) + 20));
+  return { lo: lo, hi: hi };
+}
+function noisePct(db) {
+  var sc = noiseScale();
+  return Math.max(0, Math.min(100, (db - sc.lo) / (sc.hi - sc.lo) * 100));
+}
+function renderNoiseMeter() {
+  var t = noiseThresholds(), sc = noiseScale();
+  if (isNaN(t.moderate) || isNaN(t.loud)) return;
+  var m = noisePct(t.moderate), l = noisePct(t.loud);
+  $('noiseZoneModerate').style.left = m + '%';
+  $('noiseZoneModerate').style.width = Math.max(0, l - m) + '%';
+  $('noiseZoneLoud').style.left = l + '%';
+  $('noiseZoneLoud').style.width = (100 - l) + '%';
+  $('noiseTicks').innerHTML = '<span style="left:0">' + sc.lo + '</span>' +
+    '<span style="left:' + m + '%">' + t.moderate + '</span>' +
+    '<span style="left:' + l + '%">' + t.loud + '</span>' +
+    '<span style="left:100%">' + sc.hi + '</span>';
+  var err = t.loud <= t.moderate ? 'Loud must be higher than Moderate.' : '';
+  $('noiseThresholdError').textContent = err;
+}
+function syncNoiseRange(which, value) {
+  setVal('n_' + which, value);
+  setVal('n_' + which + '_r', value);
+  renderNoiseMeter();
+}
+function renderNoiseModeFields() {
+  var periodic = getVal('n_mode') === 'periodic';
+  document.querySelectorAll('.noise-always').forEach(function(el){ el.style.display = periodic ? 'none' : ''; });
+  document.querySelectorAll('.noise-periodic').forEach(function(el){ el.style.display = periodic ? '' : 'none'; });
+  $('noiseModeNote').textContent = periodic
+    ? 'Wakes on its own schedule, samples, updates the screen and returns to deep sleep. Long battery life; this page is reachable only during the normal config window.'
+    : 'Stays awake while the Noise Monitor page is shown: samples continuously, redraws on level changes and keeps this page reachable. Use USB power.';
+}
+function fillNoiseForm(cfg) {
+  syncNoiseRange('moderate', cfg.moderateDb);
+  syncNoiseRange('loud', cfg.loudDb);
+  setVal('n_message', cfg.loudMessage);
+  setVal('n_sustain', cfg.sustainSec);
+  setVal('n_cooldown', cfg.cooldownSec);
+  setVal('n_beep', cfg.beepEnabled ? 'true' : 'false');
+  setVal('n_volume', cfg.beepVolume); setVal('n_volume_r', cfg.beepVolume);
+  setVal('n_mode', cfg.mode);
+  setVal('n_refresh', cfg.refreshSec);
+  setVal('n_period', cfg.periodicMinutes);
+  setVal('n_sample', cfg.periodicSampleSec);
+  setVal('n_cal', cfg.calibrationDb);
+  renderNoiseModeFields();
+}
+function formatAgo(sec) {
+  if (sec == null) return '—';
+  if (sec < 60) return sec + ' s ago';
+  if (sec < 3600) return Math.floor(sec / 60) + ' min ago';
+  return Math.floor(sec / 3600) + ' h ago';
+}
+function renderNoiseLive(data) {
+  var live = data.live || {};
+  var running = !!live.running && !!live.hasReading;
+  $('noiseUnsupported').classList.toggle('hidden', data.supported !== false);
+  $('noisePageOff').classList.toggle('hidden', !!data.pageEnabled || data.supported === false);
+  var ble = data.ble || {};
+  $('noiseBle').classList.toggle('hidden', !ble.running);
+  if (ble.running) {
+    $('noiseBleText').textContent = 'Phone app: Bluetooth is on. To change settings from the app, pair with PIN ' + ble.pin + ' (also shown on the device).';
+  }
+  renderNoiseLearn(live);
+  $('noiseLiveState').textContent = running ? 'Live · updates every second' : (live.running ? 'Starting…' : 'Idle');
+  $('noiseLiveHint').style.display = running ? 'none' : '';
+  $('noiseDb').textContent = running ? Math.round(live.db) : '--';
+  var level = running ? live.level : 'IDLE';
+  $('noiseLevel').textContent = level;
+  $('noiseLevel').className = 'noise-level ' + level;
+  $('noisePeak').textContent = running ? Math.round(live.peakDb) : '--';
+  $('noiseAvg').textContent = running ? Math.round(live.averageDb) : '--';
+  $('noiseAlerts').textContent = running ? live.alertCount : '0';
+  $('noiseLastAlert').textContent = running ? formatAgo(live.lastAlertSecAgo) : '—';
+  var needle = $('noiseNeedle');
+  needle.style.display = running ? '' : 'none';
+  if (running) needle.style.left = noisePct(live.db) + '%';
+}
+function pollNoise() {
+  stopNoisePolling();
+  if (!noisePageVisible()) return;
+  api('/api/noise').then(function(data) {
+    state.noise = data;
+    renderNoiseLive(data);
+    // Poll only while the device is actively monitoring, so an idle browser
+    // tab does not keep extending the device's config window.
+    if (data.live && data.live.running && noisePageVisible()) noiseTimer = setTimeout(pollNoise, 1000);
+  }).catch(function(){ if (noisePageVisible()) noiseTimer = setTimeout(pollNoise, 5000); });
+}
+function loadNoise() {
+  return api('/api/noise').then(function(data) {
+    state.noise = data;
+    fillNoiseForm(data.config || {});
+    renderNoiseLive(data);
+    pollNoise();
+  }).catch(function(e){ toast('Noise settings', e.message, true); });
+}
+function intField(id) { var v = parseInt(getVal(id), 10); return isNaN(v) ? undefined : v; }
+function saveNoise() {
+  var t = noiseThresholds();
+  if (isNaN(t.moderate) || isNaN(t.loud) || t.loud <= t.moderate) {
+    toast('Check thresholds', 'Loud must be higher than Moderate.', true);
+    return;
+  }
+  var body = {
+    mode: getVal('n_mode'),
+    moderateDb: t.moderate,
+    loudDb: t.loud,
+    loudMessage: getVal('n_message'),
+    sustainSec: intField('n_sustain'),
+    cooldownSec: intField('n_cooldown'),
+    beepEnabled: getVal('n_beep') === 'true',
+    beepVolume: intField('n_volume'),
+    refreshSec: intField('n_refresh'),
+    periodicMinutes: intField('n_period'),
+    periodicSampleSec: intField('n_sample'),
+    calibrationDb: intField('n_cal')
+  };
+  api('/api/noise', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+    .then(function(r) {
+      fillNoiseForm(r.config || body);
+      toast('Noise settings saved', r.applied === 'live' ? 'Applied to the running monitor.' : 'Used the next time the Noise Monitor page runs.');
+      pollNoise();
+    })
+    .catch(function(e){ toast('Save failed', e.message, true); });
+}
+function testNoiseBeep() {
+  api('/api/noise/test-beep', { method: 'POST' })
+    .then(function(){ toast('Test beep', 'The device is playing the alert tone (uses the saved volume).'); })
+    .catch(function(e){ toast('Test beep unavailable', e.message, true); });
+}
+var noiseLearnSeq = null;
+function learnQuietRoom() {
+  api('/api/noise/learn-quiet', { method: 'POST' }).then(function(){ toast('Listening', 'Keep the room quiet for 30 seconds.'); pollNoise(); })
+    .catch(function(e){ toast('Cannot start', e.message, true); });
+}
+function renderNoiseLearn(live) {
+  var learn = live.learn || {};
+  var btn = $('noiseLearnBtn'), note = $('noiseLearnNote');
+  if (!btn || !note) return;
+  var listening = learn.state === 'listening';
+  btn.disabled = listening || !live.running;
+  btn.textContent = listening ? 'Listening… ' + learn.secondsLeft + ' s' : 'Set From Quiet Room (30 s)';
+  if (noiseLearnSeq === null) { noiseLearnSeq = learn.seq; }
+  if (learn.seq !== noiseLearnSeq) {
+    noiseLearnSeq = learn.seq;
+    if (learn.state === 'done') {
+      toast('Thresholds set', 'Quiet level ' + Math.round(learn.baselineDb) + ' dB: Moderate ' + learn.moderateDb + ' dB, Loud ' + learn.loudDb + ' dB.');
+      note.textContent = 'Learned: quiet level ' + learn.baselineDb + ' dB → Moderate ' + learn.moderateDb + ' dB, Loud ' + learn.loudDb + ' dB (saved).';
+      // Refresh only the form (loadNoise would start a second poll loop).
+      api('/api/noise').then(function(d){ fillNoiseForm(d.config || {}); });
+    } else if (learn.state === 'failed') {
+      toast('Learn failed', 'Too few readings. Try again.', true);
+    }
+  }
+}
+function silenceNoise() {
+  api('/api/noise/silence', { method: 'POST' }).then(function(){ toast('Silenced', 'Warning beeps stop until the room is quiet again.'); pollNoise(); })
+    .catch(function(e){ toast('Silence failed', e.message, true); });
+}
+function resetNoiseStats() {
+  api('/api/noise/reset', { method: 'POST' }).then(function(){ toast('Stats reset', 'Peak, average and alert count cleared.'); pollNoise(); })
+    .catch(function(e){ toast('Reset failed', e.message, true); });
+}
+function applyNoiseReference() {
+  var live = (state.noise && state.noise.live) || {};
+  var ref = parseFloat(getVal('n_ref'));
+  if (!live.running || !live.hasReading) { toast('Calibration', 'Start the monitor on the device first (Noise Monitor page, always-on mode).', true); return; }
+  if (isNaN(ref)) { toast('Calibration', 'Type the reference meter reading in dB.', true); return; }
+  var cal = intField('n_cal') || 100;
+  var next = Math.max(40, Math.min(160, Math.round(cal + (ref - live.db))));
+  setVal('n_cal', next);
+  toast('Calibration', 'Offset set to ' + next + ' dB. Press Save to apply.');
+}
+function enableNoisePage() {
+  var pages = (state.pages && state.pages.pages) || [];
+  var enabled = pages.filter(function(p){ return p.enabled; }).map(function(p){ return p.id; });
+  var noisePage = pages.filter(function(p){ return p.name === 'Noise Monitor'; })[0];
+  if (!noisePage) { toast('Pages', 'Noise Monitor page not found on this firmware.', true); return; }
+  if (enabled.indexOf(noisePage.id) < 0) enabled.push(noisePage.id);
+  api('/api/pages', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled: enabled }) })
+    .then(function(){ toast('Page turned on', 'Press BOOT on the device to reach Noise Monitor, or restart.'); return Promise.all([loadPages(), loadNoise()]); })
+    .catch(function(e){ toast('Pages', e.message, true); });
+}
 
 function reloadAll() {
   return Promise.all([loadConfig(), loadPages(), loadHealth()]).then(loadSources).catch(function(e){ toast('Load failed', e.message, true); });
@@ -621,6 +962,7 @@ function loadConfig() {
     setVal('d_BedTime', cfg.BedTime);
     setVal('d_WakeTime', cfg.WakeTime);
     setVal('d_PortalSec', cfg.PortalSec);
+    setVal('d_PowerMode', cfg.PowerMode == null ? 2 : cfg.PowerMode);
     setVal('d_TimeFmt', cfg.TimeFmt);
     setVal('d_DateFmt', cfg.DateFmt);
     setVal('d_Language', cfg.Language);
@@ -786,7 +1128,7 @@ function syncNow() {
 function saveDevice() {
   var data = {
     WifiSSID:getVal('d_WifiSSID'), SleepMin:parseInt(getVal('d_SleepMin'),10)||30, BedTime:parseInt(getVal('d_BedTime'),10)||0,
-    WakeTime:parseInt(getVal('d_WakeTime'),10)||6, PortalSec:parseInt(getVal('d_PortalSec'),10)||0, TimeFmt:getVal('d_TimeFmt'),
+    WakeTime:parseInt(getVal('d_WakeTime'),10)||6, PortalSec:parseInt(getVal('d_PortalSec'),10)||0, PowerMode:parseInt(getVal('d_PowerMode'),10), TimeFmt:getVal('d_TimeFmt'),
     DateFmt:getVal('d_DateFmt'), Language:getVal('d_Language'), UnitsTemp:getVal('d_UnitsTemp'), UnitsPres:getVal('d_UnitsPres'), UnitsDist:getVal('d_UnitsDist')
   };
   var pwd = getVal('d_WifiPSWD'); if (pwd) data.WifiPSWD = pwd;

@@ -4,6 +4,7 @@
 
 #include "app/input/button_controller.h"
 #include "app/page/page_catalog.h"
+#include "app/power/power_mode.h"
 #include "app/time/focus_clock_model.h"
 
 // Forward declarations for private method parameters.
@@ -28,7 +29,9 @@ namespace calm_grid { struct ChromeContext; }
 //   2b. Normal flow → loading → connect → fetch → render → sleep
 class DashboardApp {
 public:
-    // Entry point — never returns (ends with deep sleep or restart).
+    // One wake cycle. Ends in deep sleep, or — when the power mode keeps the
+    // device awake — returns after the refresh interval so the caller can
+    // run the next cycle.
     static void run();
 
 private:
@@ -46,6 +49,12 @@ private:
     static bool    _restorePersistedPage; // true after deep-sleep wake
     static ButtonAction _lastButtonAction;
     static FocusClockRuntimeState _focusClockState;
+
+    // Set when a cycle waited awake instead of deep sleeping (PowerMode);
+    // the next run() treats it as the matching deep-sleep wake cause. Plain
+    // RAM: a real deep-sleep wake never follows an awake wait.
+    enum class AwakeWake : uint8_t { None, Timer, Boot };
+    static AwakeWake _awakeWake;
 
     // ── Phase helpers (called in order from run()) ─────────────────────────
 
@@ -132,10 +141,41 @@ private:
                                                   const AppConfig &cfg,
                                                   const String &localIP);
 
+    // Noise monitor, periodic mode: sample the microphone once and leave the
+    // result in the page snapshot for the next render.
+    static void _measureNoiseOnce(IBoard &board);
+
+    // Noise monitor, always-on mode: stay awake sampling, redraw on level
+    // changes, keep the web portal up. Returns the page selected when the user
+    // navigates away (already rendered), or the noise page if the mode changed.
+    static DisplayPageState _runNoiseMonitorSession(IBoard &board, PageManager &pageManager,
+                                                    DisplayPageState currentPage,
+                                                    WeatherClass &weather,
+                                                    CalendarPageSnapshot &calendarSnapshot,
+                                                    PageSyncRequirements &completedRequirements,
+                                                    const AppConfig &cfg,
+                                                    String &localIP,
+                                                    const CapacityProfile &capacity);
+
     // Utility: draw a full-screen error message on the EPD.
     static void _showErrorPage(IBoard &board, const char *title, const char *msg);
 
-    // Utility: persist current page, shut radios/peripherals down, then enter deep sleep.
+    // Utility: persist current page, shut radios/peripherals down, then enter
+    // deep sleep — or, when cfg.powerMode says to stay awake, wait awake for
+    // the same interval and return.
     static void _enterScheduledSleep(IBoard &board, uint64_t deepSleepUs,
-                                     DisplayPageState currentPage);
+                                     DisplayPageState currentPage, const AppConfig &cfg);
+
+    // Awake stand-in for deep sleep: returns after waitUs (0 = no timer) or a
+    // BOOT press, setting _awakeWake. In Auto mode, deep sleeps for the rest of
+    // the interval if the USB host disappears.
+    static void _waitAwake(IBoard &board, uint64_t waitUs, PowerMode mode);
+
+    // WiFi failed: bring up the SoftAP (same SSID/key as AP setup) for the web
+    // portal without blocking, keep retrying the configured network in the
+    // background, and set localIP to the AP address. The display carries on.
+    static void _startFallbackAp(const AppConfig &cfg, String &localIP);
+
+    // True when the configured power mode keeps the device out of sleep now.
+    static bool _stayAwakeNow(IBoard &board, const AppConfig &cfg);
 };

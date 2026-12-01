@@ -60,6 +60,7 @@ PageSettings defaultPageSettings() {
         PageId::HomeRhythm,
         PageId::HomeAtlas,
         PageId::HomePrint,
+        PageId::NoiseMonitor,
     };
     settings.orderCount = 0;
     for (PageId id : defaultOrder) {

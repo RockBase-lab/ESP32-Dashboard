@@ -6,6 +6,7 @@
 #include <WiFi.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <string>
@@ -14,8 +15,13 @@
 #include "app/config/app_config.h"
 #include "app/config/config_health.h"
 #include "app/config/nvs_table.h"
+#include "app/noise/noise_ble_service.h"
+#include "app/noise/noise_config_api.h"
+#include "app/noise/noise_monitor_model.h"
+#include "app/noise/noise_monitor_service.h"
 #include "app/page/page_catalog.h"
 #include "app/page/page_manager.h"
+#include "app/power/power_mode.h"
 #include "app/security/secret_store.h"
 #include "app/web/web_config_validation.h"
 #include "bsp/IBoard.h"
@@ -59,6 +65,7 @@ static String configToJson(const AppConfig &cfg) {
     doc[NVS_KEY_BED_TIME]       = cfg.bedTime;
     doc[NVS_KEY_WAKE_TIME]      = cfg.wakeTime;
     doc[NVS_KEY_PORTAL_WINDOW]  = cfg.portalWindowSec;
+    doc[NVS_KEY_POWER_MODE]     = cfg.powerMode;
     doc[NVS_KEY_UNITS_TEMP]     = cfg.unitsTemp;
     doc[NVS_KEY_UNITS_SPEED]    = cfg.unitsSpeed;
     doc[NVS_KEY_UNITS_PRES]     = cfg.unitsPres;
@@ -121,6 +128,7 @@ static const char *pageCategoryName(PageCategory category) {
         case PageCategory::Finance: return "Finance";
         case PageCategory::News: return "News";
         case PageCategory::Notes: return "Notes";
+        case PageCategory::Sound: return "Sound";
     }
     return "Other";
 }
@@ -330,6 +338,63 @@ static bool applyPagesPatch(const String &body) {
     copyPageSettingsToConfig(cfg, settings);
     saveAppConfig(cfg);
     return true;
+}
+
+// ─── Noise monitor API ──────────────────────────────────────────────────────
+static void sendNoiseResponse(AsyncWebServerRequest *req) {
+    AppConfig cfg;
+    loadAppConfig(cfg);
+    const NoiseConfig noise = noiseConfigFromAppConfig(cfg);
+    const NoiseLiveStatus live = noiseMonitorService().status();
+
+    JsonDocument doc;
+    doc["supported"] = getBoard().getAudioCodec() != nullptr;
+    doc["pageEnabled"] = (cfg.pageEnabledMask & pageMask(PageId::NoiseMonitor)) != 0;
+    noiseConfigToJson(doc["config"].to<JsonObject>(), noise);
+
+    noiseLimitsToJson(doc["limits"].to<JsonObject>());
+    JsonObject ble = doc["ble"].to<JsonObject>();
+    ble["running"] = noiseBleService().isRunning();
+    ble["pin"] = NoiseBleService::passkey();
+    ble["connections"] = noiseBleService().connections();
+    ble["advertising"] = noiseBleService().isAdvertising();
+    ble["advRestarts"] = noiseBleService().advertisingRestarts();
+
+    JsonObject liveObj = doc["live"].to<JsonObject>();
+    liveObj["running"] = live.running;
+    liveObj["micOk"] = live.micOk;
+    liveObj["beeping"] = live.beeping;
+    liveObj["silenced"] = live.silenced;
+    liveObj["beepsPlayed"] = live.beepsPlayed;
+    liveObj["beepFailures"] = live.beepFailures;
+    liveObj["hasReading"] = live.sampleCount > 0;
+    // The ~1 s smoothed reading: the same value the e-paper and the phone app
+    // show, and the one the level is judged on.
+    const float shownDb = live.sampleCount > 0 ? live.smoothedDb : live.currentDb;
+    liveObj["db"] = std::round(shownDb * 10.0f) / 10.0f;
+    liveObj["rawDb"] = std::round(live.currentDb * 10.0f) / 10.0f;
+    liveObj["level"] = noiseLevelName(live.level);
+    liveObj["peakDb"] = std::round(live.peakDb * 10.0f) / 10.0f;
+    liveObj["averageDb"] = std::round(live.averageDb * 10.0f) / 10.0f;
+    liveObj["alertCount"] = live.alertCount;
+    liveObj["sampleCount"] = live.sampleCount;
+    liveObj["uptimeSec"] = live.uptimeSec;
+    JsonObject learn = liveObj["learn"].to<JsonObject>();
+    static const char *const kLearnStates[] = {"idle", "listening", "done", "failed"};
+    learn["state"] = kLearnStates[static_cast<uint8_t>(live.learnState) & 3];
+    learn["secondsLeft"] = live.learnSecondsLeft;
+    learn["seq"] = live.learnSeq;
+    if (live.learnState == NoiseLearnState::Done) {
+        learn["baselineDb"] = std::round(live.learnBaselineDb * 10.0f) / 10.0f;
+        learn["moderateDb"] = live.learnModerateDb;
+        learn["loudDb"] = live.learnLoudDb;
+    }
+    if (live.hasAlerted) {
+        liveObj["lastAlertSecAgo"] = live.secondsSinceAlert;
+    } else {
+        liveObj["lastAlertSecAgo"] = nullptr;
+    }
+    sendJson(req, doc);
 }
 
 static void sendHealthResponse(AsyncWebServerRequest *req) {
@@ -612,6 +677,12 @@ static bool applyPatch(const String &body) {
             cfg.portalWindowSec = normalizePortalWindowSec(portalVar.as<int32_t>());
         }
     }
+    {
+        JsonVariantConst powerVar = obj[NVS_KEY_POWER_MODE];
+        if (!powerVar.isNull()) {
+            cfg.powerMode = static_cast<uint8_t>(powerModeFromValue(powerVar.as<int32_t>()));
+        }
+    }
     tryStr(NVS_KEY_UNITS_TEMP,    cfg.unitsTemp);
     tryStr(NVS_KEY_UNITS_SPEED,   cfg.unitsSpeed);
     tryStr(NVS_KEY_UNITS_PRES,    cfg.unitsPres);
@@ -810,6 +881,66 @@ void WebServer::start() {
         sendHealthResponse(req);
     });
 
+    // Sub-routes first: AsyncWebServer treats "/api/noise" as a prefix of
+    // "/api/noise/...", so the specific handlers must be registered before it.
+    _ws.on("/api/noise/test-beep", HTTP_POST, [](AsyncWebServerRequest *req) {
+        touchActivity();
+        if (!noiseMonitorService().requestTestBeep()) {
+            req->send(409, "application/json",
+                      "{\"error\":\"The noise monitor is not running. Open the Noise Monitor page on the device first.\"}");
+            return;
+        }
+        req->send(200, "application/json", "{\"ok\":true}");
+    });
+
+    _ws.on("/api/noise/learn-quiet", HTTP_POST, [](AsyncWebServerRequest *req) {
+        touchActivity();
+        if (!noiseMonitorService().requestLearnQuiet()) {
+            req->send(409, "application/json",
+                      "{\"error\":\"Cannot start: the noise monitor is not running, or it is already listening.\"}");
+            return;
+        }
+        req->send(200, "application/json", "{\"ok\":true}");
+    });
+
+    _ws.on("/api/noise/silence", HTTP_POST, [](AsyncWebServerRequest *req) {
+        touchActivity();
+        noiseMonitorService().requestSilence();
+        req->send(200, "application/json", "{\"ok\":true}");
+    });
+
+    _ws.on("/api/noise/reset", HTTP_POST, [](AsyncWebServerRequest *req) {
+        touchActivity();
+        noiseMonitorService().requestStatsReset();
+        req->send(200, "application/json", "{\"ok\":true}");
+    });
+
+    _ws.on("/api/noise", HTTP_GET, [](AsyncWebServerRequest *req) {
+        touchActivity();
+        sendNoiseResponse(req);
+    });
+
+    _ws.on("/api/noise", HTTP_POST,
+        [](AsyncWebServerRequest *req) {
+            touchActivity();
+            const String body = consumeBody(req);
+            NoiseConfig saved;
+            String error;
+            if (body.isEmpty() || !applyNoiseConfigPatch(body.c_str(), saved, error)) {
+                JsonDocument doc;
+                doc["error"] = body.isEmpty() ? String("empty body") : error;
+                sendJson(req, doc, 400);
+                return;
+            }
+            JsonDocument doc;
+            doc["ok"] = true;
+            doc["applied"] = noiseMonitorService().isRunning() ? "live" : "next-start";
+            noiseConfigToJson(doc["config"].to<JsonObject>(), saved);
+            sendJson(req, doc);
+        },
+        nullptr,
+        collectBody);
+
     registerSourceRoutes("weather");
     registerSourceRoutes("calendar");
     registerSourceRoutes("news");
@@ -859,6 +990,10 @@ void WebServer::stop() {
     _ws.end();
     _ws_started = false;
     log_i(TAG_WS, "HTTP server stopped");
+}
+
+bool WebServer::isRunning() const {
+    return _ws_started;
 }
 
 uint32_t WebServer::lastActivityMs() const {

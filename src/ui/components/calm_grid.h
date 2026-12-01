@@ -29,6 +29,7 @@ enum class PageIconKind : uint8_t {
     Weather,
     Portfolio,
     Economic,
+    Sound,
 };
 
 std::string fitText(IDrawSurface &surface, const std::string &text,

@@ -22,6 +22,17 @@ PageSettings twoPageSettings() {
 bool queueContains(const std::vector<PageId> &queue, PageId page) {
     return std::find(queue.begin(), queue.end(), page) != queue.end();
 }
+
+// Opt-in pages (the noise monitor) are excluded from the default selection.
+size_t defaultDesignedPageCount() {
+    size_t count = 0;
+    for (const PageDescriptor &descriptor : pageCatalog()) {
+        if (!descriptor.optIn) {
+            ++count;
+        }
+    }
+    return count;
+}
 }  // namespace
 
 void test_manual_next_and_previous_wrap_enabled_pages() {
@@ -63,11 +74,13 @@ void test_default_pages_show_all_designed_pages_for_review() {
     PageManager manager(defaultPageSettings());
     const auto queue = manager.rotationQueue();
 
-    TEST_ASSERT_EQUAL_UINT(kPageCount, manager.pageCount());
-    TEST_ASSERT_EQUAL_UINT(kPageCount, queue.size());
+    TEST_ASSERT_EQUAL_UINT(kPageCount - 1, defaultDesignedPageCount());
+    TEST_ASSERT_EQUAL_UINT(defaultDesignedPageCount(), manager.pageCount());
+    TEST_ASSERT_EQUAL_UINT(defaultDesignedPageCount(), queue.size());
     for (const PageDescriptor &descriptor : pageCatalog()) {
-        TEST_ASSERT_TRUE(queueContains(queue, descriptor.id));
+        TEST_ASSERT_EQUAL(!descriptor.optIn, queueContains(queue, descriptor.id));
     }
+    TEST_ASSERT_FALSE(queueContains(queue, PageId::NoiseMonitor));
     TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(PageId::WeatherToday),
                             static_cast<uint8_t>(manager.current()));
     TEST_ASSERT_EQUAL_UINT(1, manager.pageNumber(PageId::WeatherToday));
@@ -80,7 +93,7 @@ void test_default_pages_show_all_designed_pages_for_review() {
     TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(PageId::Overview),
                             static_cast<uint8_t>(queue[1]));
     TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(PageId::HomePrint),
-                            static_cast<uint8_t>(queue[kPageCount - 1]));
+                            static_cast<uint8_t>(queue[defaultDesignedPageCount() - 1]));
 }
 
 void test_home_weather_page_ids_are_appended_without_renumbering() {
@@ -88,7 +101,8 @@ void test_home_weather_page_ids_are_appended_without_renumbering() {
     TEST_ASSERT_EQUAL_UINT8(16, static_cast<uint8_t>(PageId::HomeRhythm));
     TEST_ASSERT_EQUAL_UINT8(17, static_cast<uint8_t>(PageId::HomeAtlas));
     TEST_ASSERT_EQUAL_UINT8(18, static_cast<uint8_t>(PageId::HomePrint));
-    TEST_ASSERT_EQUAL_UINT(19, kPageCount);
+    TEST_ASSERT_EQUAL_UINT8(19, static_cast<uint8_t>(PageId::NoiseMonitor));
+    TEST_ASSERT_EQUAL_UINT(20, kPageCount);
     TEST_ASSERT_EQUAL_UINT32(5, kDashboardConfigVersion);
 }
 
@@ -114,26 +128,43 @@ void test_version_four_page_settings_preserve_existing_choices_and_append_home_p
     TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(PageId::Overview),
                             static_cast<uint8_t>(migrated.order[1]));
     TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(PageId::HomeRhythm),
-                            static_cast<uint8_t>(migrated.order[migrated.orderCount - 3]));
+                            static_cast<uint8_t>(migrated.order[migrated.orderCount - 4]));
     TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(PageId::HomeAtlas),
-                            static_cast<uint8_t>(migrated.order[migrated.orderCount - 2]));
+                            static_cast<uint8_t>(migrated.order[migrated.orderCount - 3]));
     TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(PageId::HomePrint),
+                            static_cast<uint8_t>(migrated.order[migrated.orderCount - 2]));
+    // The opt-in noise page is appended to the order but stays disabled.
+    TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(PageId::NoiseMonitor),
                             static_cast<uint8_t>(migrated.order[migrated.orderCount - 1]));
+    TEST_ASSERT_TRUE((migrated.enabledMask & pageMask(PageId::NoiseMonitor)) == 0);
+}
+
+void test_stored_version_five_settings_keep_noise_page_disabled() {
+    PageSettings stored = defaultPageSettings();
+    stored.enabledMask = pageMask(PageId::WeatherToday);
+    stored.orderCount = 1;
+    stored.order[0] = PageId::WeatherToday;
+
+    const PageSettings migrated = migratePageSettings(kDashboardConfigVersion, stored);
+
+    TEST_ASSERT_EQUAL_UINT(kPageCount, migrated.orderCount);
+    TEST_ASSERT_TRUE((migrated.enabledMask & pageMask(PageId::NoiseMonitor)) == 0);
+    TEST_ASSERT_TRUE((defaultOfficePageMask() & pageMask(PageId::NoiseMonitor)) == 0);
 }
 
 void test_default_manual_navigation_visits_every_designed_page_once() {
     PageManager manager(defaultPageSettings());
     std::vector<PageId> visited = {manager.current()};
 
-    for (size_t i = 1; i < kPageCount; ++i) {
+    for (size_t i = 1; i < defaultDesignedPageCount(); ++i) {
         visited.push_back(manager.nextManual());
     }
 
     TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(PageId::WeatherToday),
                             static_cast<uint8_t>(manager.nextManual()));
-    TEST_ASSERT_EQUAL_UINT(kPageCount, visited.size());
+    TEST_ASSERT_EQUAL_UINT(defaultDesignedPageCount(), visited.size());
     for (const PageDescriptor &descriptor : pageCatalog()) {
-        TEST_ASSERT_TRUE(queueContains(visited, descriptor.id));
+        TEST_ASSERT_EQUAL(!descriptor.optIn, queueContains(visited, descriptor.id));
     }
 }
 
@@ -227,6 +258,7 @@ void setup() {
     RUN_TEST(test_default_pages_show_all_designed_pages_for_review);
     RUN_TEST(test_home_weather_page_ids_are_appended_without_renumbering);
     RUN_TEST(test_version_four_page_settings_preserve_existing_choices_and_append_home_pages);
+    RUN_TEST(test_stored_version_five_settings_keep_noise_page_disabled);
     RUN_TEST(test_default_manual_navigation_visits_every_designed_page_once);
     RUN_TEST(test_manual_navigation_does_not_move_auto_cursor);
     RUN_TEST(test_auto_rotation_queue_only_contains_selected_pages);

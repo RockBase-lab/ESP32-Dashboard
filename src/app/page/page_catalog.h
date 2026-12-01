@@ -25,6 +25,7 @@ enum class PageId : uint8_t {
     HomeRhythm,
     HomeAtlas,
     HomePrint,
+    NoiseMonitor,
 };
 
 enum class PageCategory : uint8_t {
@@ -34,6 +35,7 @@ enum class PageCategory : uint8_t {
     Finance,
     News,
     Notes,
+    Sound,
 };
 
 enum class PagePriority : uint8_t {
@@ -50,9 +52,12 @@ struct PageDescriptor {
     std::vector<std::string> requiredProviders;
     bool homeDefault;
     bool officeDefault;
+    // Opt-in pages are never enabled or auto-rotated by default. Used for the
+    // noise monitor, whose always-on mode keeps the device awake.
+    bool optIn = false;
 };
 
-constexpr uint8_t kPageCount = 19;
+constexpr uint8_t kPageCount = 20;
 constexpr uint32_t kDashboardConfigVersion = 5;
 
 bool isValidPageId(PageId id);

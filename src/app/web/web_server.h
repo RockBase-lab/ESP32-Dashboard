@@ -11,6 +11,9 @@ inline constexpr const char *kWebAssetsPartitionLabel = "littlefs";
 // REST API:
 //   GET  /api/config  → JSON object of all AppConfig fields
 //   POST /api/config  → JSON patch (only supplied keys are updated)
+//   GET  /api/noise   → noise-monitor thresholds, limits and live reading
+//   POST /api/noise   → validated patch of noise settings (applied live)
+//   POST /api/noise/test-beep, /api/noise/reset
 class WebServer {
 public:
     // Start the HTTP server on port 80. Non-blocking — registers handlers
@@ -19,6 +22,11 @@ public:
 
     // Stop the server (call before deep sleep if deep sleep re-enabled).
     void stop();
+
+    // True between start() and stop(). The server object is a process-wide
+    // singleton, so nested owners (e.g. the noise session inside the config
+    // window) use this to avoid stopping a server they did not start.
+    bool isRunning() const;
 
     // millis() of the most recent HTTP request (or start(), whichever is
     // later). The config window uses this to extend its inactivity budget

@@ -3,6 +3,7 @@
 #include "nvs_table.h"
 #include "legacy_config_migration.h"
 #include "app/page/page_manager.h"
+#include "app/power/power_mode.h"
 #include "app/web/web_config_validation.h"
 #include "utils/logger.h"
 
@@ -55,6 +56,28 @@ void migrateIndoorSensorDefault(Settings &settings) {
     }
 }
 
+#if defined(UI_LAYOUT_EPD_400x300)
+// One-time: the Noise Monitor became the default screen. Enable its page on
+// devices whose stored page selection predates that (it was opt-in); after
+// this runs once the user's own choice in the portal is respected.
+void migrateNoisePageDefault(Settings &settings) {
+    if (settings.GetBool(NVS_KEY_NOISE_DEFAULTED, false)) {
+        return;
+    }
+    const uint32_t defaults = defaultPageSettings().enabledMask;
+    const uint32_t stored = static_cast<uint32_t>(
+        settings.GetI32(NVS_KEY_PAGE_ENABLED, static_cast<int32_t>(defaults)));
+    const uint32_t enabled = stored | pageMask(PageId::NoiseMonitor);
+    settings.SetI32(NVS_KEY_PAGE_ENABLED, static_cast<int32_t>(enabled));
+    settings.SetBool(NVS_KEY_NOISE_DEFAULTED, true);
+    if (settings.Commit()) {
+        log_i(TAG_CONFIG, "Noise Monitor page enabled as the default screen");
+    } else {
+        log_w(TAG_CONFIG, "Could not persist the Noise Monitor default");
+    }
+}
+#endif
+
 void runLegacyConfigMigrations() {
     Settings settings(NVS_NAMESPACE_WEATHER, /*read_write=*/true);
     SettingsLegacyConfigStore store(settings);
@@ -65,6 +88,9 @@ void runLegacyConfigMigrations() {
         log_w(TAG_CONFIG, "Could not remove legacy access credential");
     }
     migrateIndoorSensorDefault(settings);
+#if defined(UI_LAYOUT_EPD_400x300)
+    migrateNoisePageDefault(settings);
+#endif
 }
 
 uint16_t clampFocusMinutes(int32_t minutes) {
@@ -95,6 +121,14 @@ uint8_t clampFocusSessionCount(int32_t count) {
         return 12;
     }
     return static_cast<uint8_t>(count);
+}
+
+uint16_t toU16(int32_t value) {
+    return static_cast<uint16_t>(value < 0 ? 0 : (value > 65535 ? 65535 : value));
+}
+
+uint8_t toU8(int32_t value) {
+    return static_cast<uint8_t>(value < 0 ? 0 : (value > 255 ? 255 : value));
 }
 
 String encodePageOrder(const uint8_t *order, size_t count) {
@@ -172,6 +206,41 @@ bool parsePageOrder(const String &csv, AppConfig &cfg) {
 }
 }  // namespace
 
+NoiseConfig noiseConfigFromAppConfig(const AppConfig &cfg) {
+    NoiseConfig noise;
+    noise.mode = cfg.noiseMode == static_cast<uint8_t>(NoiseMode::Periodic)
+        ? NoiseMode::Periodic
+        : NoiseMode::AlwaysOn;
+    noise.moderateDb = cfg.noiseModerateDb;
+    noise.loudDb = cfg.noiseLoudDb;
+    noise.sustainSec = cfg.noiseSustainSec;
+    noise.cooldownSec = cfg.noiseCooldownSec;
+    noise.beepEnabled = cfg.noiseBeepEnabled;
+    noise.beepVolume = cfg.noiseBeepVolume;
+    noise.calibrationDb = cfg.noiseCalibrationDb;
+    noise.periodicMinutes = cfg.noisePeriodicMinutes;
+    noise.periodicSampleSec = cfg.noisePeriodicSampleSec;
+    noise.refreshSec = cfg.noiseRefreshSec;
+    noise.loudMessage = cfg.noiseLoudMessage.c_str();
+    return normalizeNoiseConfig(noise);
+}
+
+void applyNoiseConfigToAppConfig(AppConfig &cfg, const NoiseConfig &noise) {
+    const NoiseConfig clean = normalizeNoiseConfig(noise);
+    cfg.noiseMode = static_cast<uint8_t>(clean.mode);
+    cfg.noiseModerateDb = clean.moderateDb;
+    cfg.noiseLoudDb = clean.loudDb;
+    cfg.noiseSustainSec = clean.sustainSec;
+    cfg.noiseCooldownSec = clean.cooldownSec;
+    cfg.noiseBeepEnabled = clean.beepEnabled;
+    cfg.noiseBeepVolume = clean.beepVolume;
+    cfg.noiseCalibrationDb = clean.calibrationDb;
+    cfg.noisePeriodicMinutes = clean.periodicMinutes;
+    cfg.noisePeriodicSampleSec = clean.periodicSampleSec;
+    cfg.noiseRefreshSec = clean.refreshSec;
+    cfg.noiseLoudMessage = clean.loudMessage.c_str();
+}
+
 void loadAppConfig(AppConfig &cfg) {
     runLegacyConfigMigrations();
     Settings s(NVS_NAMESPACE_WEATHER, /*read_write=*/false);
@@ -190,6 +259,8 @@ void loadAppConfig(AppConfig &cfg) {
     cfg.wakeTime      = s.GetI32   (NVS_KEY_WAKE_TIME,       DEFAULT_WAKE_TIME);
     cfg.portalWindowSec = normalizePortalWindowSec(
         s.GetI32(NVS_KEY_PORTAL_WINDOW, DEFAULT_PORTAL_WINDOW_SEC));
+    cfg.powerMode = static_cast<uint8_t>(
+        powerModeFromValue(s.GetI32(NVS_KEY_POWER_MODE, DEFAULT_POWER_MODE)));
     cfg.unitsTemp     = s.GetString(NVS_KEY_UNITS_TEMP,      DEFAULT_UNITS_TEMP);
     cfg.unitsSpeed    = s.GetString(NVS_KEY_UNITS_SPEED,     DEFAULT_UNITS_SPEED);
     cfg.unitsPres     = s.GetString(NVS_KEY_UNITS_PRES,      DEFAULT_UNITS_PRES);
@@ -226,6 +297,23 @@ void loadAppConfig(AppConfig &cfg) {
     cfg.indoorSensorEnabled = s.GetBool(NVS_KEY_INDOOR_ENABLED, DEFAULT_INDOOR_ENABLED);
     cfg.indoorRoom = s.GetString(NVS_KEY_INDOOR_ROOM, DEFAULT_INDOOR_ROOM);
 
+    const NoiseConfig noiseDefaults;
+    cfg.noiseMode = toU8(s.GetI32(NVS_KEY_NOISE_MODE, static_cast<int32_t>(noiseDefaults.mode)));
+    cfg.noiseModerateDb = s.GetI32(NVS_KEY_NOISE_MODERATE, noiseDefaults.moderateDb);
+    cfg.noiseLoudDb = s.GetI32(NVS_KEY_NOISE_LOUD, noiseDefaults.loudDb);
+    cfg.noiseSustainSec = toU16(s.GetI32(NVS_KEY_NOISE_SUSTAIN, noiseDefaults.sustainSec));
+    cfg.noiseCooldownSec = toU16(s.GetI32(NVS_KEY_NOISE_COOLDOWN, noiseDefaults.cooldownSec));
+    cfg.noiseBeepEnabled = s.GetBool(NVS_KEY_NOISE_BEEP, noiseDefaults.beepEnabled);
+    cfg.noiseBeepVolume = toU8(s.GetI32(NVS_KEY_NOISE_VOLUME, noiseDefaults.beepVolume));
+    cfg.noiseCalibrationDb = s.GetI32(NVS_KEY_NOISE_CAL, noiseDefaults.calibrationDb);
+    cfg.noisePeriodicMinutes =
+        toU16(s.GetI32(NVS_KEY_NOISE_PERIOD_MIN, noiseDefaults.periodicMinutes));
+    cfg.noisePeriodicSampleSec =
+        toU16(s.GetI32(NVS_KEY_NOISE_SAMPLE_SEC, noiseDefaults.periodicSampleSec));
+    cfg.noiseRefreshSec = toU16(s.GetI32(NVS_KEY_NOISE_REFRESH, noiseDefaults.refreshSec));
+    cfg.noiseLoudMessage = s.GetString(NVS_KEY_NOISE_LOUD_MSG, noiseDefaults.loudMessage.c_str());
+    applyNoiseConfigToAppConfig(cfg, noiseConfigFromAppConfig(cfg));
+
     PageSettings rawPageSettings = pageDefaults;
     if (cfg.configVersion == kDashboardConfigVersion || cfg.configVersion == 4) {
         rawPageSettings.configVersion = cfg.configVersion;
@@ -257,6 +345,7 @@ void saveAppConfig(const AppConfig &cfg) {
     s.SetI32   (NVS_KEY_BED_TIME,       cfg.bedTime);
     s.SetI32   (NVS_KEY_WAKE_TIME,      cfg.wakeTime);
     s.SetI32   (NVS_KEY_PORTAL_WINDOW,  static_cast<int32_t>(cfg.portalWindowSec));
+    s.SetI32   (NVS_KEY_POWER_MODE,     static_cast<int32_t>(cfg.powerMode));
     s.SetString(NVS_KEY_UNITS_TEMP,     cfg.unitsTemp);
     s.SetString(NVS_KEY_UNITS_SPEED,    cfg.unitsSpeed);
     s.SetString(NVS_KEY_UNITS_PRES,     cfg.unitsPres);
@@ -281,5 +370,19 @@ void saveAppConfig(const AppConfig &cfg) {
     s.SetI32   (NVS_KEY_FOCUS_SESSIONS, clampFocusSessionCount(cfg.focusSessionCount));
     s.SetBool  (NVS_KEY_INDOOR_ENABLED, cfg.indoorSensorEnabled);
     s.SetString(NVS_KEY_INDOOR_ROOM,    cfg.indoorRoom);
+
+    const NoiseConfig noise = noiseConfigFromAppConfig(cfg);
+    s.SetI32   (NVS_KEY_NOISE_MODE,       static_cast<int32_t>(noise.mode));
+    s.SetI32   (NVS_KEY_NOISE_MODERATE,   noise.moderateDb);
+    s.SetI32   (NVS_KEY_NOISE_LOUD,       noise.loudDb);
+    s.SetI32   (NVS_KEY_NOISE_SUSTAIN,    noise.sustainSec);
+    s.SetI32   (NVS_KEY_NOISE_COOLDOWN,   noise.cooldownSec);
+    s.SetBool  (NVS_KEY_NOISE_BEEP,       noise.beepEnabled);
+    s.SetI32   (NVS_KEY_NOISE_VOLUME,     noise.beepVolume);
+    s.SetI32   (NVS_KEY_NOISE_CAL,        noise.calibrationDb);
+    s.SetI32   (NVS_KEY_NOISE_PERIOD_MIN, noise.periodicMinutes);
+    s.SetI32   (NVS_KEY_NOISE_SAMPLE_SEC, noise.periodicSampleSec);
+    s.SetI32   (NVS_KEY_NOISE_REFRESH,    noise.refreshSec);
+    s.SetString(NVS_KEY_NOISE_LOUD_MSG,   String(noise.loudMessage.c_str()));
     s.Commit();
 }

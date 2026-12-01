@@ -41,6 +41,8 @@ const std::vector<PageDescriptor> kCatalog = {
      {"weather"}, true, false},
     {PageId::HomePrint, "Home Print", PageCategory::Weather, PagePriority::P1,
      {"weather"}, true, false},
+    {PageId::NoiseMonitor, "Noise Monitor", PageCategory::Sound, PagePriority::P2,
+     {}, false, false, /*optIn=*/true},
 #endif
 };
 }  // namespace
@@ -77,7 +79,9 @@ const PageDescriptor *findPage(PageId id) {
 uint32_t defaultHomePageMask() {
     uint32_t mask = 0;
     for (const PageDescriptor &descriptor : kCatalog) {
-        mask |= pageMask(descriptor.id);
+        if (!descriptor.optIn) {
+            mask |= pageMask(descriptor.id);
+        }
     }
     return mask;
 }
@@ -85,7 +89,7 @@ uint32_t defaultHomePageMask() {
 uint32_t defaultOfficePageMask() {
     uint32_t mask = 0;
     for (const PageDescriptor &descriptor : kCatalog) {
-        if (descriptor.officeDefault) {
+        if (descriptor.officeDefault && !descriptor.optIn) {
             mask |= pageMask(descriptor.id);
         }
     }
@@ -95,7 +99,9 @@ uint32_t defaultOfficePageMask() {
 uint32_t defaultAutoRotateMask() {
     uint32_t mask = 0;
     for (const PageDescriptor &descriptor : kCatalog) {
-        mask |= pageMask(descriptor.id);
+        if (!descriptor.optIn) {
+            mask |= pageMask(descriptor.id);
+        }
     }
     return mask;
 }
