@@ -133,8 +133,14 @@ void finishLearn(const std::vector<float> &readings) {
     }
 }
 
+// The codec's mic path needs a moment after start before readings are real.
+// Windows in that time read far too low (about 12 dB) and would seed the
+// smoothed level and the first screen refresh.
+constexpr uint32_t kStartupSettleMs = 1500;
+
 void samplingTask(void *) {
     IAudioCodec *codec = g.codec;
+    const uint32_t taskStartMs = millis();
     NoiseConfig config;
     {
         Lock lock;
@@ -209,6 +215,10 @@ void samplingTask(void *) {
         blanking = false;
 
         const float db = splFromDbfs(dbfsFromRms(rms), config.calibrationDb);
+        if (nowMs - taskStartMs < kStartupSettleMs) {
+            log_i(TAG_NOISE, "startup window ignored (%.1f dB)", db);
+            continue;
+        }
         const NoiseEvents events = monitor.update(db, nowMs);
         if (events.levelChanged) {
             log_i(TAG_NOISE, "level -> %s (%.1f dB)", noiseLevelName(monitor.level()), db);
