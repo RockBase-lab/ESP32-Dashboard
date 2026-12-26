@@ -452,6 +452,9 @@ std::vector<CalendarEvent> RecurrenceEngine::expand(const std::vector<CalendarEv
     for (const auto &pair : overrides) {
         if (!containsId(exclusions, pair.first) && isWithinWindow(pair.second.startUtc, window)) {
             occurrences[pair.first] = pair.second;
+        } else {
+            // Moved out of the window: the original time is free as well.
+            occurrences.erase(pair.first);
         }
     }
 
