@@ -20,6 +20,7 @@
 #include "app/source/source_runtime_cache.h"
 #include "app/time/focus_clock_controller.h"
 #include "app/time/focus_clock_model.h"
+#include "app/time/timezone_catalog.h"
 #include "ui/ui_layout.h"
 #include "ui/components/calm_grid.h"
 #if defined(UI_LAYOUT_EPD_400x300)
@@ -1192,8 +1193,10 @@ bool DashboardApp::_connectAndSync(IBoard &board, WifiManager &wifi, const AppCo
         log_w(TAG, "Fail %d/%d — will retry on next wake", _failCount, kMaxFetchRetries);
         return false;
     }
-    log_i(TAG, "WiFi connected, syncing time (UTC%+d)", cfg.utcOffset);
-    wifi.syncTime(cfg.utcOffset);
+    const std::string posixTz = systemPosixTimezone(cfg.timeZoneId.c_str(), cfg.utcOffset);
+    log_i(TAG, "WiFi connected, syncing time (%s, TZ=%s)", cfg.timeZoneId.c_str(),
+          posixTz.c_str());
+    wifi.syncTime(posixTz.c_str());
     return true;
 }
 
@@ -1943,6 +1946,9 @@ void DashboardApp::run() {
     log_i(TAG, "Config: ssid=%s  lat=%s  lon=%s  utcOffset=%+d  lang=%s  sleep=%dmin",
           cfg.wifiSsid.c_str(), cfg.lat.c_str(), cfg.lon.c_str(),
           cfg.utcOffset, cfg.language.c_str(), cfg.sleepDuration);
+    // Apply the timezone at boot so local time is right even without a time sync.
+    setenv("TZ", systemPosixTimezone(cfg.timeZoneId.c_str(), cfg.utcOffset).c_str(), 1);
+    tzset();
     const PageSettings settings = pageSettingsFromConfig(cfg);
     PageManager pageManager(settings);
     const DisplayPageState persistedPage = loadPersistedDisplayPage(settings);

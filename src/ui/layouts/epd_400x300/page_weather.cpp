@@ -746,8 +746,8 @@ void PageWeather400x300::_drawStatusBar() {
     // ── Last refresh time (right-aligned) ──
     time_t now = time(nullptr);
     tm *ti = localtime(&now);
-    char timeBuf[36] = {};
-    strftime(timeBuf, sizeof(timeBuf), "Updated %Y/%m/%d %H:%M:%S", ti);
+    char timeBuf[48] = {};
+    strftime(timeBuf, sizeof(timeBuf), "Updated %Y/%m/%d %H:%M:%S %Z", ti);
     drawStr(_gfx, DISP_W - 2, DISP_H - 1 - 2, String(timeBuf), RIGHT);
 
     // ── IP address (left-aligned, same font) ──

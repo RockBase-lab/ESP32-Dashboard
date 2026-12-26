@@ -10,13 +10,13 @@ public:
     bool connect(const String &ssid, const String &password);
 
     // Synchronize the system clock via SNTP.
-    // utcOffsetHours is the UTC offset in hours, e.g. 8 for UTC+8, -5 for UTC-5.
+    // posixTz is a POSIX TZ string, e.g. "CET-1CEST,M3.5.0/2,M10.5.0/3".
     // Falls back to HTTP time sources when all NTP (UDP) servers fail.
-    void syncTime(int utcOffsetHours);
+    void syncTime(const char *posixTz);
 
     // HTTP-based time sync for networks that block UDP/NTP.
     // Tries JSON time APIs first, then plain-HTTP Date headers.
-    bool syncTimeHttp(int utcOffsetHours);
+    bool syncTimeHttp(const char *posixTz);
 
     // Disconnect WiFi and power down the radio.
     void disconnect();
