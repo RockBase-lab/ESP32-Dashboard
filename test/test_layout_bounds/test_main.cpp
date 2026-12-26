@@ -726,19 +726,21 @@ void test_world_clock_keeps_title_left_and_separates_card_text() {
     renderWorldClockPage(surface, snapshot);
 
     const auto *pageTitle = find_text(surface, "WORLD CLOCK");
-    const auto *dateMeta = find_text(surface, "MON JUL 20, 2026");
+    const auto *dateMeta = find_text(surface, "MON 20:42 JUL 20, 2026");
     const auto *cityTitle = find_text(surface, "NEW YORK");
     const auto *timeText = find_text(surface, "08:42");
-    const auto *zoneStatus = find_text(surface, "UTC-04 - MORNING");
+    const auto *zoneStatus = find_text(surface, "UTC-04");
+    const auto *phaseText = find_text(surface, "MORNING");
     TEST_ASSERT_NOT_NULL(pageTitle);
     TEST_ASSERT_NOT_NULL(dateMeta);
     TEST_ASSERT_NOT_NULL(cityTitle);
     TEST_ASSERT_NOT_NULL(timeText);
     TEST_ASSERT_NOT_NULL(zoneStatus);
+    TEST_ASSERT_NOT_NULL(phaseText);
     TEST_ASSERT_NULL(find_text(surface, "EDT - WORKING"));
     TEST_ASSERT_EQUAL_UINT(1, count_text(surface, "WORLD CLOCK"));
     TEST_ASSERT_TRUE(has_top_right_text(surface));
-    assert_prototype_chrome(surface, "WORLD CLOCK", "4 | 8", "MON JUL 20, 2026");
+    assert_prototype_chrome(surface, "WORLD CLOCK", "4 | 8", "MON 20:42 JUL 20, 2026");
     TEST_ASSERT_EQUAL_INT16(382, dateMeta->x);
     TEST_ASSERT_EQUAL_INT16(34, dateMeta->y);
     TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(TextAlign::Right),
@@ -748,9 +750,13 @@ void test_world_clock_keeps_title_left_and_separates_card_text() {
     TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(TextAlign::Left),
                             static_cast<uint8_t>(pageTitle->align));
     TEST_ASSERT_EQUAL_INT16(26, cityTitle->x);
-    TEST_ASSERT_EQUAL_INT16(78, cityTitle->y);
-    TEST_ASSERT_EQUAL_INT16(108, timeText->y);
-    TEST_ASSERT_EQUAL_INT16(132, zoneStatus->y);
+    TEST_ASSERT_EQUAL_INT16(71, cityTitle->y);
+    TEST_ASSERT_EQUAL_UINT8(2, cityTitle->size);
+    TEST_ASSERT_EQUAL_INT16(96, timeText->y);
+    TEST_ASSERT_EQUAL_UINT8(4, timeText->size);
+    TEST_ASSERT_EQUAL_INT16(138, zoneStatus->y);
+    TEST_ASSERT_EQUAL_UINT8(2, zoneStatus->size);
+    TEST_ASSERT_EQUAL_INT16(145, phaseText->y);
 
     WorldClockPageSnapshot duplicateMetadata = snapshot;
     duplicateMetadata.subtitle = duplicateMetadata.title;
@@ -758,6 +764,20 @@ void test_world_clock_keeps_title_left_and_separates_card_text() {
     renderWorldClockPage(duplicateSurface, duplicateMetadata);
     TEST_ASSERT_NULL(find_text(duplicateSurface, "WORLD CLOCK   4/12"));
     assert_has_text(duplicateSurface, "4 | 8");
+}
+
+void test_world_clock_uses_smaller_time_for_twelve_hour_format() {
+    WorldClockConfig config = sampleWorldClockConfig();
+    config.twentyFourHour = false;
+    MemoryDrawSurface surface(400, 300);
+
+    renderWorldClockPage(surface, worldClockPageSnapshotAt(1784551320LL, "Asia/Shanghai", 4, 12,
+                                                           config));
+
+    const auto *timeText = find_text(surface, "8:42 PM");
+    TEST_ASSERT_NOT_NULL(timeText);
+    TEST_ASSERT_EQUAL_UINT8(3, timeText->size);
+    TEST_ASSERT_EQUAL_UINT(0, surface.outOfBoundsCount());
 }
 
 void test_focus_clock_page_uses_dedicated_countdown_layout() {
@@ -879,6 +899,7 @@ void setup() {
     RUN_TEST(test_weather_pages_keep_celsius_display_when_unit_is_celsius);
     RUN_TEST(test_weather_today_hourly_chart_scales_celsius_temperatures_into_view);
     RUN_TEST(test_world_clock_keeps_title_left_and_separates_card_text);
+    RUN_TEST(test_world_clock_uses_smaller_time_for_twelve_hour_format);
     RUN_TEST(test_focus_clock_page_uses_dedicated_countdown_layout);
     RUN_TEST(test_weather_time_and_news_pages_stay_inside_400x300);
     RUN_TEST(test_finance_pages_match_prototype_text_and_stay_inside_400x300);
