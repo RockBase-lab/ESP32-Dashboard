@@ -14,6 +14,8 @@ import os
 import subprocess
 import sys
 
+from platformio.package.manager.tool import ToolPackageManager
+
 Import("env", "projenv")
 
 sys.path.insert(0, env.subst("$PROJECT_DIR"))
@@ -91,16 +93,34 @@ def build_web_assets(source, target, env):
 
 env.AddPreAction("$BUILD_DIR/littlefs.bin", build_web_assets)
 
+
+def ensure_mklittlefs(platform):
+    """Return the path to the platform's mklittlefs, installing it if needed.
+
+    The platform sets this tool up only for buildfs/uploadfs, not for custom
+    targets such as release_bin.
+    """
+    name = "tool-mklittlefs"
+    binary = os.path.join(
+        platform.packages_dir, name, "mklittlefs.exe" if os.name == "nt" else "mklittlefs"
+    )
+    package_url = platform.packages[name]["version"]
+    platform.install_tool(name)  # removes a copy with the wrong version
+    if not os.path.isfile(binary):
+        # The archive only holds a manifest; install_tool() then fetches the binary.
+        ToolPackageManager().install(package_url)
+        platform.install_tool(name)
+    if not os.path.isfile(binary):
+        raise RuntimeError("tool-mklittlefs is required to build release_bin")
+    return binary
+
+
 # PlatformIO creates the LittleFS build node only when buildfs is a command-line
 # target. Create the same node for release_bin so it is a real SCons dependency
 # instead of starting a nested PlatformIO/SCons process from the release action.
 release_fs_image = None
 if "release_bin" in COMMAND_LINE_TARGETS and "buildfs" not in COMMAND_LINE_TARGETS:
-    mklittlefs_dir = env.PioPlatform().get_package_dir("tool-mklittlefs")
-    if not mklittlefs_dir:
-        raise RuntimeError("tool-mklittlefs is required to build release_bin")
-    mklittlefs_name = "mklittlefs.exe" if os.name == "nt" else "mklittlefs"
-    env.Replace(MKFSTOOL=os.path.join(mklittlefs_dir, mklittlefs_name))
+    env.Replace(MKFSTOOL=ensure_mklittlefs(env.PioPlatform()))
     release_fs_image = env.DataToBin("$BUILD_DIR/littlefs", "$PROJECT_DATA_DIR")
     env.NoCache(release_fs_image)
     AlwaysBuild(release_fs_image)
