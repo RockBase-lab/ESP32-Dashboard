@@ -4,6 +4,7 @@
 #include <cstdlib>
 #include <map>
 #include <set>
+#include <utility>
 
 #include "app/calendar/timezone_resolver.h"
 
@@ -150,6 +151,9 @@ std::string canonicalOccurrenceId(int64_t utc, bool allDay) {
     return formatIcsDateTimeUtc(utc, allDay);
 }
 
+// The UID keeps different events apart when they start at the same time.
+using OccurrenceKey = std::pair<std::string, std::string>;
+
 bool containsId(const std::set<std::string> &values, const std::string &id) {
     return values.find(id) != values.end();
 }
@@ -225,9 +229,10 @@ CalendarEvent makeOccurrence(const CalendarEvent &master, int64_t startUtc, cons
     return occurrence;
 }
 
-void appendExplicitOccurrence(std::map<std::string, CalendarEvent> &occurrences, const CalendarEvent &event) {
-    const std::string key = event.recurrenceId.empty() ? canonicalOccurrenceId(event.startUtc, event.allDay)
-                                                       : event.recurrenceId;
+void appendExplicitOccurrence(std::map<OccurrenceKey, CalendarEvent> &occurrences, const CalendarEvent &event) {
+    const std::string id = event.recurrenceId.empty() ? canonicalOccurrenceId(event.startUtc, event.allDay)
+                                                      : event.recurrenceId;
+    const OccurrenceKey key{event.uid, id};
     const auto it = occurrences.find(key);
     if (it == occurrences.end() || betterOverride(event, it->second)) {
         occurrences[key] = event;
@@ -242,16 +247,15 @@ std::vector<CalendarEvent> RecurrenceEngine::expand(const std::vector<CalendarEv
     std::vector<CalendarEvent> result;
     state = SourceState::Ok;
 
-    std::map<std::string, CalendarEvent> overrides;
-    std::set<std::string> exclusions;
+    std::map<OccurrenceKey, CalendarEvent> overrides;
+    std::set<OccurrenceKey> exclusions;
     std::vector<CalendarEvent> masters;
     std::vector<CalendarEvent> singles;
 
     for (const CalendarEvent &event : events) {
         if (!event.recurrenceId.empty()) {
-            const std::string key = event.recurrenceId;
             if (event.status == CalendarEventStatus::Cancelled) {
-                exclusions.insert(key);
+                exclusions.insert({event.uid, event.recurrenceId});
             } else {
                 appendExplicitOccurrence(overrides, event);
             }
@@ -264,13 +268,13 @@ std::vector<CalendarEvent> RecurrenceEngine::expand(const std::vector<CalendarEv
         }
     }
 
-    std::map<std::string, CalendarEvent> occurrences;
+    std::map<OccurrenceKey, CalendarEvent> occurrences;
     for (const CalendarEvent &single : singles) {
-        const std::string key = canonicalOccurrenceId(single.startUtc, single.allDay);
+        const OccurrenceKey key{single.uid, canonicalOccurrenceId(single.startUtc, single.allDay)};
         if (!isWithinWindow(single.startUtc, window)) {
             continue;
         }
-        if (!containsId(exclusions, key)) {
+        if (exclusions.count(key) == 0) {
             occurrences[key] = single;
         }
     }
@@ -286,7 +290,12 @@ std::vector<CalendarEvent> RecurrenceEngine::expand(const std::vector<CalendarEv
         const int fallbackWeekday = dayOfWeek(master.startUtc);
         const int64_t endLimit = window.endUtc > 0 ? window.endUtc : (master.startUtc + 365LL * 86400LL);
 
-        std::set<std::string> masterExclusions = exclusions;
+        std::set<std::string> masterExclusions;
+        for (const OccurrenceKey &exclusion : exclusions) {
+            if (exclusion.first == master.uid) {
+                masterExclusions.insert(exclusion.second);
+            }
+        }
         for (const std::string &raw : master.exdate) {
             for (const std::string &token : splitDateList(raw)) {
                 int64_t utc = 0;
@@ -300,7 +309,7 @@ std::vector<CalendarEvent> RecurrenceEngine::expand(const std::vector<CalendarEv
         if (master.rrule.empty()) {
             const std::string key = canonicalOccurrenceId(master.startUtc, master.allDay);
             if (isWithinWindow(master.startUtc, window) && !containsId(masterExclusions, key)) {
-                occurrences[key] = master;
+                occurrences[{master.uid, key}] = master;
             }
         } else if (rule.frequency == RecurrenceFrequency::Daily) {
             int produced = 0;
@@ -322,7 +331,7 @@ std::vector<CalendarEvent> RecurrenceEngine::expand(const std::vector<CalendarEv
                 if (containsId(masterExclusions, key)) {
                     continue;
                 }
-                occurrences[key] = makeOccurrence(master, startUtc, key);
+                occurrences[{master.uid, key}] = makeOccurrence(master, startUtc, key);
                 ++produced;
             }
         } else if (rule.frequency == RecurrenceFrequency::Weekly) {
@@ -354,7 +363,7 @@ std::vector<CalendarEvent> RecurrenceEngine::expand(const std::vector<CalendarEv
                     if (containsId(masterExclusions, key)) {
                         continue;
                     }
-                    occurrences[key] = makeOccurrence(master, startUtc, key);
+                    occurrences[{master.uid, key}] = makeOccurrence(master, startUtc, key);
                     ++produced;
                     anyInWeek = true;
                 }
@@ -413,7 +422,7 @@ std::vector<CalendarEvent> RecurrenceEngine::expand(const std::vector<CalendarEv
                     if (containsId(masterExclusions, key)) {
                         continue;
                     }
-                    occurrences[key] = makeOccurrence(master, startUtc, key);
+                    occurrences[{master.uid, key}] = makeOccurrence(master, startUtc, key);
                     ++produced;
                 }
                 if (stop || (rule.count > 0 && produced >= rule.count)) {
@@ -423,7 +432,7 @@ std::vector<CalendarEvent> RecurrenceEngine::expand(const std::vector<CalendarEv
         } else {
             const std::string key = canonicalOccurrenceId(master.startUtc, master.allDay);
             if (isWithinWindow(master.startUtc, window) && !containsId(masterExclusions, key)) {
-                occurrences[key] = master;
+                occurrences[{master.uid, key}] = master;
             }
         }
 
@@ -442,7 +451,7 @@ std::vector<CalendarEvent> RecurrenceEngine::expand(const std::vector<CalendarEv
                         explicitEvent.endUtc = utc + (duration > 0 ? duration : (allDay ? 86400LL : 0LL));
                         explicitEvent.allDay = allDay || master.allDay;
                         explicitEvent.recurrenceId = key;
-                        occurrences[key] = explicitEvent;
+                        occurrences[{master.uid, key}] = explicitEvent;
                     }
                 }
             }
@@ -450,7 +459,7 @@ std::vector<CalendarEvent> RecurrenceEngine::expand(const std::vector<CalendarEv
     }
 
     for (const auto &pair : overrides) {
-        if (!containsId(exclusions, pair.first) && isWithinWindow(pair.second.startUtc, window)) {
+        if (exclusions.count(pair.first) == 0 && isWithinWindow(pair.second.startUtc, window)) {
             occurrences[pair.first] = pair.second;
         }
     }

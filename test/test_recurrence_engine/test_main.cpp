@@ -77,6 +77,81 @@ void test_override_replaces_instance_and_cancelled_removes_it() {
     TEST_ASSERT_EQUAL_INT64(1785160800LL, expanded[1].startUtc);
 }
 
+void test_events_with_same_start_are_all_kept() {
+    CalendarEvent dentist;
+    dentist.sourceId = "calendar00";
+    dentist.uid = "dentist@example.com";
+    dentist.summary = "Dentist";
+    dentist.startUtc = 1784552400LL;
+    dentist.endUtc = 1784556000LL;
+    CalendarEvent call = dentist;
+    call.uid = "call@example.com";
+    call.summary = "Call";
+    CalendarEvent otherCalendar = dentist;
+    otherCalendar.sourceId = "calendar01";
+    otherCalendar.uid = "school@example.com";
+    otherCalendar.summary = "School";
+    RecurrenceEngine engine;
+    RecurrenceWindow window{1783900800LL, 1786924800LL, 1784552400LL, 250};
+    SourceState state = SourceState::Ok;
+
+    // The weekly series also starts at the same moment.
+    const auto expanded =
+        engine.expand({dentist, call, otherCalendar, baseWeekly()}, window, "Etc/UTC", state);
+
+    TEST_ASSERT_EQUAL_UINT32(7, expanded.size());
+    for (size_t i = 0; i < 4; ++i) {
+        TEST_ASSERT_EQUAL_INT64(1784552400LL, expanded[i].startUtc);
+    }
+}
+
+void test_same_event_in_two_calendars_is_kept_once() {
+    CalendarEvent first = baseWeekly();
+    first.rrule.clear();
+    CalendarEvent second = first;
+    second.sourceId = "calendar01";
+    RecurrenceEngine engine;
+    RecurrenceWindow window{1783900800LL, 1786924800LL, 1784552400LL, 250};
+    SourceState state = SourceState::Ok;
+
+    const auto expanded = engine.expand({first, second}, window, "Etc/UTC", state);
+
+    TEST_ASSERT_EQUAL_UINT32(1, expanded.size());
+}
+
+void test_changed_instances_do_not_affect_other_events() {
+    CalendarEvent master = baseWeekly();
+    CalendarEvent moved = master;
+    moved.rrule.clear();
+    moved.summary = "Moved Sync";
+    moved.recurrenceId = "20260727T130000Z";
+    moved.startUtc = 1785160800LL;
+    moved.endUtc = 1785164400LL;
+    CalendarEvent cancelled = master;
+    cancelled.rrule.clear();
+    cancelled.recurrenceId = "20260803T130000Z";
+    cancelled.status = CalendarEventStatus::Cancelled;
+    CalendarEvent other = baseWeekly();
+    other.uid = "other@example.com";
+    other.summary = "Other";
+    RecurrenceEngine engine;
+    RecurrenceWindow window{1783900800LL, 1786924800LL, 1784552400LL, 250};
+    SourceState state = SourceState::Ok;
+
+    const auto expanded =
+        engine.expand({master, moved, cancelled, other}, window, "Etc/UTC", state);
+
+    int otherCount = 0;
+    int movedCount = 0;
+    for (const CalendarEvent &event : expanded) {
+        otherCount += event.summary == "Other" ? 1 : 0;
+        movedCount += event.summary == "Moved Sync" ? 1 : 0;
+    }
+    TEST_ASSERT_EQUAL_INT(4, otherCount);
+    TEST_ASSERT_EQUAL_INT(1, movedCount);
+    TEST_ASSERT_EQUAL_UINT32(7, expanded.size());
+}
+
 void test_global_capacity_sets_limit_state() {
     CalendarEvent event = baseWeekly();
     event.rrule = "FREQ=DAILY;COUNT=10";
@@ -137,6 +212,9 @@ void setup() {
     RUN_TEST(test_weekly_rule_expands_count_in_window);
     RUN_TEST(test_exdate_removes_matching_instance_and_rdate_adds_one);
     RUN_TEST(test_override_replaces_instance_and_cancelled_removes_it);
+    RUN_TEST(test_events_with_same_start_are_all_kept);
+    RUN_TEST(test_same_event_in_two_calendars_is_kept_once);
+    RUN_TEST(test_changed_instances_do_not_affect_other_events);
     RUN_TEST(test_global_capacity_sets_limit_state);
     RUN_TEST(test_monthly_bymonthday_expands_fixed_month_dates);
     RUN_TEST(test_monthly_bysetpos_expands_last_weekday_of_month);
