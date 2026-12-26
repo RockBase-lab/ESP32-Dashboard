@@ -8,12 +8,6 @@
 #include "app/calendar/timezone_resolver.h"
 
 namespace {
-int dayOfWeek(int64_t utc) {
-    const int64_t days = utc / 86400LL;
-    int dow = static_cast<int>((days + 4) % 7);
-    return dow < 0 ? dow + 7 : dow;
-}
-
 int64_t recurrenceEngineDaysFromCivil(int year, unsigned month, unsigned day) {
     year -= month <= 2;
     const int era = (year >= 0 ? year : year - 399) / 400;
@@ -74,6 +68,9 @@ LocalDateTime localDateTimeFromEpoch(int64_t epochSeconds) {
 }
 
 std::string timezoneForEvent(const CalendarEvent &event, const std::string &defaultTimezoneId) {
+    if (event.allDay) {
+        return "Etc/UTC";  // all-day dates are stored as midnight UTC
+    }
     if (!event.startTzid.empty()) {
         return event.startTzid;
     }
@@ -142,8 +139,26 @@ std::vector<int> monthlyCandidateDays(const RecurrenceRule &rule,
     return days;
 }
 
-int64_t occurrenceStartForDay(int64_t baseUtc, int weekdayDelta) {
-    return baseUtc + static_cast<int64_t>(weekdayDelta) * 86400LL;
+// Start of the occurrence `days` after the first one, at the same local time.
+int64_t occurrenceStartAfterDays(const CalendarEvent &master, const std::string &zone,
+                                 const LocalDateTime &masterLocal, int64_t days,
+                                 int64_t windowStartUtc) {
+    const int64_t approximateUtc = master.startUtc + days * 86400LL;
+    // Skip the timezone lookup where an hour cannot matter: old series have
+    // thousands of occurrences before the window.
+    if (days == 0 || approximateUtc < windowStartUtc - 86400LL) {
+        return approximateUtc;
+    }
+    int year = 1970;
+    unsigned month = 1;
+    unsigned day = 1;
+    recurrenceEngineCivilFromDays(
+        recurrenceEngineDaysFromCivil(masterLocal.year, static_cast<unsigned>(masterLocal.month),
+                                      static_cast<unsigned>(masterLocal.day)) + days,
+        year, month, day);
+    return TimezoneResolver().toUtc(zone, LocalDateTime{year, static_cast<int>(month),
+                                                        static_cast<int>(day), masterLocal.hour,
+                                                        masterLocal.minute, masterLocal.second});
 }
 
 std::string canonicalOccurrenceId(int64_t utc, bool allDay) {
@@ -283,7 +298,11 @@ std::vector<CalendarEvent> RecurrenceEngine::expand(const std::vector<CalendarEv
             continue;
         }
 
-        const int fallbackWeekday = dayOfWeek(master.startUtc);
+        const TimezoneResolver resolver;
+        const std::string zone = timezoneForEvent(master, defaultTimezoneId);
+        const LocalDateTime masterLocal = localStartForEvent(master, defaultTimezoneId, resolver);
+        const int fallbackWeekday =
+            recurrenceEngineWeekdayForDate(masterLocal.year, masterLocal.month, masterLocal.day);
         const int64_t endLimit = window.endUtc > 0 ? window.endUtc : (master.startUtc + 365LL * 86400LL);
 
         std::set<std::string> masterExclusions = exclusions;
@@ -305,7 +324,9 @@ std::vector<CalendarEvent> RecurrenceEngine::expand(const std::vector<CalendarEv
         } else if (rule.frequency == RecurrenceFrequency::Daily) {
             int produced = 0;
             for (int step = 0; ; ++step) {
-                const int64_t startUtc = master.startUtc + static_cast<int64_t>(step) * rule.interval * 86400LL;
+                const int64_t startUtc = occurrenceStartAfterDays(
+                    master, zone, masterLocal, static_cast<int64_t>(step) * rule.interval,
+                    window.startUtc);
                 if (rule.count > 0 && produced >= rule.count) {
                     break;
                 }
@@ -330,11 +351,13 @@ std::vector<CalendarEvent> RecurrenceEngine::expand(const std::vector<CalendarEv
             int produced = 0;
             int week = 0;
             while (true) {
-                const int64_t weekBase = master.startUtc + static_cast<int64_t>(week) * rule.interval * 7LL * 86400LL;
+                const int64_t weekDays = static_cast<int64_t>(week) * rule.interval * 7LL;
+                const int64_t weekBase = master.startUtc + weekDays * 86400LL;
                 bool anyInWeek = false;
                 for (int weekday : weekdays) {
                     const int delta = weekday - fallbackWeekday;
-                    const int64_t startUtc = occurrenceStartForDay(weekBase, delta);
+                    const int64_t startUtc = occurrenceStartAfterDays(
+                        master, zone, masterLocal, weekDays + delta, window.startUtc);
                     if (startUtc < master.startUtc && week == 0) {
                         continue;
                     }
@@ -373,10 +396,6 @@ std::vector<CalendarEvent> RecurrenceEngine::expand(const std::vector<CalendarEv
                 }
             }
         } else if (rule.frequency == RecurrenceFrequency::Monthly) {
-            TimezoneResolver resolver;
-            const std::string zone = timezoneForEvent(master, defaultTimezoneId);
-            const LocalDateTime masterLocal =
-                localStartForEvent(master, defaultTimezoneId, resolver);
             int produced = 0;
             for (int monthStep = 0; monthStep <= 240; monthStep += rule.interval) {
                 int year = masterLocal.year;
