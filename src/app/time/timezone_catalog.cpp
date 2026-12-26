@@ -142,7 +142,7 @@ const std::vector<TimezoneCatalogEntry> &timezoneCatalog() {
         {"America/Toronto", "EST5EDT,M3.2.0/2,M11.1.0/2", -5 * 3600, -4 * 3600, true},
         {"America/Vancouver", "PST8PDT,M3.2.0/2,M11.1.0/2", -8 * 3600, -7 * 3600, true},
         {"America/Regina", "CST6", -6 * 3600, -6 * 3600, false},
-        {"America/Mexico_City", "CST6CDT,M4.1.0/2,M10.5.0/2", -6 * 3600, -5 * 3600, false},
+        {"America/Mexico_City", "CST6", -6 * 3600, -6 * 3600, false},
         {"America/Puerto_Rico", "AST4", -4 * 3600, -4 * 3600, false},
         {"America/Bogota", "COT5", -5 * 3600, -5 * 3600, false},
         {"America/Lima", "PET5", -5 * 3600, -5 * 3600, false},
@@ -209,6 +209,20 @@ std::string timezonePosixRule(const std::string &iana) {
         }
     }
     return "UTC0";
+}
+
+std::string systemPosixTimezone(const std::string &iana, int fallbackUtcOffsetHours) {
+    const TimezoneCatalogEntry *entry = findTimezoneEntry(canonicalTimezoneId(iana));
+    if (entry) {
+        return entry->posix;
+    }
+    if (fallbackUtcOffsetHours == 0) {
+        return "UTC0";
+    }
+    // POSIX offsets have the opposite sign: UTC+3 is "<UTC+3>-3".
+    const std::string sign = fallbackUtcOffsetHours > 0 ? "+" : "";
+    return "<UTC" + sign + std::to_string(fallbackUtcOffsetHours) + ">" +
+           std::to_string(-fallbackUtcOffsetHours);
 }
 
 int timezoneOffsetSecondsAtUtc(const std::string &iana, int64_t utcSeconds) {

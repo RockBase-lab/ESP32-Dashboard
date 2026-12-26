@@ -158,13 +158,10 @@ static bool jsonIntAfter(const String &body, const char *key, int64_t &out) {
     return true;
 }
 
-// Set the RTC from a UTC epoch and apply the same local-time offset that
-// configTime() would have applied, so getLocalTime() keeps its semantics.
-// Uses the POSIX TZ form directly (sign is inverted: UTC+8 → "UTC-8").
-static void applyUtcEpoch(time_t epoch, long offsetSec) {
-    char tz[20];
-    snprintf(tz, sizeof(tz), "UTC%+ld", -offsetSec / 3600L);
-    setenv("TZ", tz, 1);
+// Set the RTC from a UTC epoch and apply the same timezone that
+// configTzTime() would have applied, so getLocalTime() keeps its semantics.
+static void applyUtcEpoch(time_t epoch, const char *posixTz) {
+    setenv("TZ", posixTz, 1);
     tzset();
     struct timeval tv;
     tv.tv_sec  = epoch;
@@ -172,8 +169,7 @@ static void applyUtcEpoch(time_t epoch, long offsetSec) {
     settimeofday(&tv, nullptr);
 }
 
-void WifiManager::syncTime(int utcOffsetHours) {
-    long offsetSec = (long)utcOffsetHours * 3600L;
+void WifiManager::syncTime(const char *posixTz) {
     const unsigned long ntpStart = millis();
 
     for (uint8_t si = 0; si < NTP_SERVER_CNT; si++) {
@@ -186,7 +182,7 @@ void WifiManager::syncTime(int utcOffsetHours) {
         log_i(TAG, "NTP trying: %s", server);
 
         esp_sntp_stop();
-        configTime(offsetSec, 0, server);
+        configTzTime(posixTz, server);
 
         bool synced = false;
         for (uint8_t retry = 0; retry < NTP_MAX_RETRIES && !synced; retry++) {
@@ -204,11 +200,11 @@ void WifiManager::syncTime(int utcOffsetHours) {
         if (synced) {
             struct tm tm_info;
             getLocalTime(&tm_info);
-            log_i(TAG, "NTP synced via %s — %04d-%02d-%02d %02d:%02d:%02d (UTC%+d)",
+            log_i(TAG, "NTP synced via %s — %04d-%02d-%02d %02d:%02d:%02d (TZ=%s)",
                   server,
                   tm_info.tm_year + 1900, tm_info.tm_mon + 1, tm_info.tm_mday,
                   tm_info.tm_hour, tm_info.tm_min, tm_info.tm_sec,
-                  utcOffsetHours);
+                  posixTz);
             return;
         }
 
@@ -216,16 +212,14 @@ void WifiManager::syncTime(int utcOffsetHours) {
     }
 
     // UDP path exhausted (blocked or unreachable) — try plain HTTP.
-    if (syncTimeHttp(utcOffsetHours)) {
+    if (syncTimeHttp(posixTz)) {
         return;
     }
 
     log_e(TAG, "All NTP and HTTP time sync methods failed — continuing without time sync");
 }
 
-bool WifiManager::syncTimeHttp(int utcOffsetHours) {
-    const long offsetSec = static_cast<long>(utcOffsetHours) * 3600L;
-
+bool WifiManager::syncTimeHttp(const char *posixTz) {
     for (uint8_t si = 0; si < HTTP_TIME_SRC_CNT; si++) {
         const HttpTimeSource &src = HTTP_TIME_SOURCES[si];
         log_i(TAG, "HTTP time trying: %s", src.url);
@@ -274,14 +268,14 @@ bool WifiManager::syncTimeHttp(int utcOffsetHours) {
             continue;
         }
 
-        applyUtcEpoch(epoch, offsetSec);
+        applyUtcEpoch(epoch, posixTz);
         struct tm tm_info;
         if (getLocalTime(&tm_info) && tm_info.tm_year > 120) {
-            log_i(TAG, "HTTP time synced via %s — %04d-%02d-%02d %02d:%02d:%02d (UTC%+d)",
+            log_i(TAG, "HTTP time synced via %s — %04d-%02d-%02d %02d:%02d:%02d (TZ=%s)",
                   src.url,
                   tm_info.tm_year + 1900, tm_info.tm_mon + 1, tm_info.tm_mday,
                   tm_info.tm_hour, tm_info.tm_min, tm_info.tm_sec,
-                  utcOffsetHours);
+                  posixTz);
             return true;
         }
         log_w(TAG, "HTTP time from %s rejected by local check", src.url);
