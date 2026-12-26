@@ -17,20 +17,32 @@ std::string clockDisplayLabel(const std::string &label) {
 
 void drawWorldClockCard(IDrawSurface &surface, const Rect &rect, const WorldClockSlot &slot,
                         bool accentTime) {
+    const int16_t left = static_cast<int16_t>(rect.x + 8);
+    const int16_t right = static_cast<int16_t>(rect.x + rect.w - 8);
+    const int16_t maxWidth = static_cast<int16_t>(right - left);
+    const uint16_t color = accentTime ? kDashboardAccent : kDashboardBlack;
+
     surface.drawRect(rect.x, rect.y, rect.w, rect.h, kDashboardBlack);
-    surface.drawText(static_cast<int16_t>(rect.x + 8), static_cast<int16_t>(rect.y + 14),
-                     calm_grid::fitText(surface, clockDisplayLabel(slot.label),
-                                        static_cast<int16_t>(rect.w - 20), 1),
-                     kDashboardBlack, TextAlign::Left, 1);
-    surface.drawText(static_cast<int16_t>(rect.x + 8), static_cast<int16_t>(rect.y + 34),
-                     slot.timeText, accentTime ? kDashboardAccent : kDashboardBlack,
-                     TextAlign::Left, 3);
-    surface.drawText(static_cast<int16_t>(rect.x + 8), static_cast<int16_t>(rect.y + rect.h - 10),
-                     calm_grid::fitText(surface,
-                                        slot.statusText.empty() ? slot.timezoneId : slot.statusText,
-                                        static_cast<int16_t>(rect.w - 20), 1),
-                     accentTime ? kDashboardAccent : kDashboardBlack,
-                     TextAlign::Left, 1);
+    surface.drawText(left, static_cast<int16_t>(rect.y + 9),
+                     calm_grid::fitText(surface, clockDisplayLabel(slot.label), maxWidth, 2),
+                     kDashboardBlack, TextAlign::Left, 2);
+
+    // 12-hour text such as "10:42 PM" is too wide for the larger size.
+    const uint8_t timeSize = surface.measureText(slot.timeText, 4) <= maxWidth ? 4 : 3;
+    surface.drawText(left, static_cast<int16_t>(rect.y + 34), slot.timeText, color,
+                     TextAlign::Left, timeSize);
+
+    // statusText is "UTC+01 - EVENING": large offset on the left, small phase on the right.
+    const std::string status = slot.statusText.empty() ? slot.timezoneId : slot.statusText;
+    const std::string separator = " - ";
+    const size_t split = status.find(separator);
+    surface.drawText(left, static_cast<int16_t>(rect.y + 76),
+                     calm_grid::fitText(surface, status.substr(0, split), maxWidth, 2),
+                     color, TextAlign::Left, 2);
+    if (split != std::string::npos) {
+        surface.drawText(right, static_cast<int16_t>(rect.y + 83),
+                         status.substr(split + separator.size()), color, TextAlign::Right, 1);
+    }
 }
 }  // namespace
 
@@ -77,10 +89,10 @@ void renderWorldClockPage(IDrawSurface &surface, const WorldClockPageSnapshot &s
                                        ipText.empty() ? chrome.ipText : ipText,
                                        chrome.batteryText);
     const std::array<Rect, 4> cards = {{
-        {18, 64, 176, 78},
-        {206, 64, 176, 78},
-        {18, 154, 176, 78},
-        {206, 154, 176, 78},
+        {18, 62, 176, 100},
+        {206, 62, 176, 100},
+        {18, 172, 176, 100},
+        {206, 172, 176, 100},
     }};
     const size_t count = std::min<size_t>(cards.size(), snapshot.model.clocks.size());
     for (size_t i = 0; i < count; ++i) {
