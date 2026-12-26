@@ -115,10 +115,14 @@ int offsetSecondsForLocal(const std::string &timezoneId, const LocalDateTime &lo
         return inEuropeDst(canonical, local) ? 3600 : 0;
     }
     if (canonical.rfind("Europe/", 0) == 0) {
-        const int standard = offsetForUtcZone(canonical);
+        // Unknown zones: same default as timezoneOffsetSecondsAtUtc().
+        int standard = 3600;
         for (const TimezoneCatalogEntry &entry : timezoneCatalog()) {
-            if (canonical == entry.iana && !entry.observesDst) {
-                return entry.standardOffsetSeconds;
+            if (canonical == entry.iana) {
+                if (!entry.observesDst) {
+                    return entry.standardOffsetSeconds;
+                }
+                standard = entry.standardOffsetSeconds;
             }
         }
         return inEuropeDst(canonical, local) ? standard + 3600 : standard;
