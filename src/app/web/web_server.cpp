@@ -450,7 +450,7 @@ static bool saveCalendarSourcePatch(JsonObjectConst obj) {
         source.apiKey = existing.apiKey;
     }
     source.alias = std::string(obj["alias"] | "");
-    if (source.alias.empty() && hasExisting) {
+    if (obj["alias"].isNull() && hasExisting) {
         source.alias = existing.alias;
     }
     source.enabled = obj["enabled"] | true;

@@ -160,6 +160,13 @@ bool CalendarSecretStore::saveSource(const CalendarSourceSecrets &source) {
         return false;
     }
     bool ok = true;
+    if (getOrEmpty(_backend, calendarSourceUrlKey(source.index)) != normalized.normalizedUrl) {
+        // Another calendar: what was downloaded before does not belong to it.
+        ok = _backend.remove(calendarSourceEtagKey(source.index)) && ok;
+        ok = _backend.remove(calendarSourceLastModifiedKey(source.index)) && ok;
+        ok = _backend.remove(calendarSourceErrorKey(source.index)) && ok;
+        ok = _backend.remove(calendarSourceCacheMarkerKey(source.index)) && ok;
+    }
     ok = _backend.setString(calendarSourceUrlKey(source.index), normalized.normalizedUrl) && ok;
     ok = _backend.setString(calendarSourceApiKeyKey(source.index), source.apiKey) && ok;
     ok = _backend.setString(calendarSourceAliasKey(source.index), source.alias) && ok;

@@ -120,6 +120,30 @@ void test_delete_source_removes_url_key_state_and_cache_marker() {
     TEST_ASSERT_FALSE(backend.hasKey(calendarSourceCacheMarkerKey(0)));
 }
 
+void test_new_url_drops_download_state_of_previous_calendar() {
+    MemorySecretBackend backend;
+    CalendarSecretStore store(backend);
+    CalendarSourceSecrets source;
+    source.index = 1;
+    source.url = "https://example.com/first.ics";
+    source.enabled = true;
+    TEST_ASSERT_TRUE(store.saveSource(source));
+    backend.setString(calendarSourceEtagKey(1), "etag");
+    backend.setString(calendarSourceCacheMarkerKey(1), "1");
+    backend.setString(calendarSourceCacheMarkerKey(0), "1");
+
+    source.alias = "Birthdays";
+    TEST_ASSERT_TRUE(store.saveSource(source));
+    TEST_ASSERT_TRUE(backend.hasKey(calendarSourceEtagKey(1)));
+    TEST_ASSERT_TRUE(backend.hasKey(calendarSourceCacheMarkerKey(1)));
+
+    source.url = "https://example.com/second.ics";
+    TEST_ASSERT_TRUE(store.saveSource(source));
+    TEST_ASSERT_FALSE(backend.hasKey(calendarSourceEtagKey(1)));
+    TEST_ASSERT_FALSE(backend.hasKey(calendarSourceCacheMarkerKey(1)));
+    TEST_ASSERT_TRUE(backend.hasKey(calendarSourceCacheMarkerKey(0)));
+}
+
 void setup() {
     UNITY_BEGIN();
     RUN_TEST(test_uses_short_nvs_keys_for_twenty_calendar_sources);
@@ -129,6 +153,7 @@ void setup() {
     RUN_TEST(test_calendar_diagnostic_hash_is_stable_after_normalization);
     RUN_TEST(test_read_secret_returns_empty_for_invalid_index);
     RUN_TEST(test_delete_source_removes_url_key_state_and_cache_marker);
+    RUN_TEST(test_new_url_drops_download_state_of_previous_calendar);
     UNITY_END();
 }
 
