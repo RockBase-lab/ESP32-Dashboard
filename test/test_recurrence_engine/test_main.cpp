@@ -132,6 +132,45 @@ void test_monthly_bysetpos_expands_last_weekday_of_month() {
     TEST_ASSERT_EQUAL_INT64(1790758800LL, expanded[2].startUtc);
 }
 
+void test_old_series_are_still_shown() {
+    // Occurrences within four weeks from Monday 2026-12-28 00:00 UTC.
+    const int64_t windowStart = 1798416000LL;
+    const auto daysOf = [&](const char *firstStart, const char *rrule) {
+        CalendarEvent event;
+        event.sourceId = "calendar00";
+        event.uid = "old@example.com";
+        TEST_ASSERT_TRUE(parseIcsDateTimeUtc(firstStart, event.startUtc, event.allDay));
+        event.endUtc = event.startUtc + 3600LL;
+        event.rrule = rrule;
+        RecurrenceWindow window{windowStart, windowStart + 28LL * 86400LL - 1, windowStart, 250};
+        SourceState state = SourceState::Ok;
+        std::string out;
+        for (const CalendarEvent &item :
+             RecurrenceEngine().expand({event}, window, "Etc/UTC", state)) {
+            out += formatIcsDateTimeUtc(item.startUtc).substr(4, 4) + " ";
+        }
+        return out;
+    };
+    const char *everyMonday = "1228 0104 0111 0118 ";
+    TEST_ASSERT_EQUAL_STRING(everyMonday, daysOf("20230102T090000Z", "FREQ=WEEKLY").c_str());
+    TEST_ASSERT_EQUAL_STRING(everyMonday, daysOf("20200106T090000Z", "FREQ=WEEKLY").c_str());
+    TEST_ASSERT_EQUAL_STRING(everyMonday, daysOf("19800107T090000Z", "FREQ=WEEKLY").c_str());
+    TEST_ASSERT_EQUAL_STRING("1229 0112 ",
+                             daysOf("20000104T090000Z", "FREQ=WEEKLY;INTERVAL=2").c_str());
+    TEST_ASSERT_EQUAL_STRING(
+        "", daysOf("20200106T090000Z", "FREQ=WEEKLY;UNTIL=20261227T235959Z").c_str());
+
+    TEST_ASSERT_EQUAL_STRING("0115 ", daysOf("20200115T090000Z", "FREQ=MONTHLY").c_str());
+    TEST_ASSERT_EQUAL_STRING("0115 ", daysOf("19800115T090000Z", "FREQ=MONTHLY").c_str());
+    // Never happens: the search has to end anyway.
+    TEST_ASSERT_EQUAL_STRING(
+        "", daysOf("20200215T090000Z", "FREQ=MONTHLY;INTERVAL=12;BYMONTHDAY=31").c_str());
+    for (const char *rrule : {"FREQ=DAILY;INTERVAL=2147483647", "FREQ=WEEKLY;INTERVAL=2147483647",
+                              "FREQ=MONTHLY;INTERVAL=2147483647"}) {
+        TEST_ASSERT_EQUAL_STRING("", daysOf("20200106T090000Z", rrule).c_str());
+    }
+}
+
 void setup() {
     UNITY_BEGIN();
     RUN_TEST(test_weekly_rule_expands_count_in_window);
@@ -140,6 +179,7 @@ void setup() {
     RUN_TEST(test_global_capacity_sets_limit_state);
     RUN_TEST(test_monthly_bymonthday_expands_fixed_month_dates);
     RUN_TEST(test_monthly_bysetpos_expands_last_weekday_of_month);
+    RUN_TEST(test_old_series_are_still_shown);
     UNITY_END();
 }
 

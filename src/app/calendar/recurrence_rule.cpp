@@ -85,7 +85,8 @@ bool parseRecurrenceRule(const std::string &text, RecurrenceRule &rule) {
         } else if (key == "COUNT") {
             parsed.count = std::max(0, std::atoi(value.c_str()));
         } else if (key == "INTERVAL") {
-            parsed.interval = std::max(1, std::atoi(value.c_str()));
+            // The upper limit keeps date arithmetic from overflowing.
+            parsed.interval = std::min(10000, std::max(1, std::atoi(value.c_str())));
         } else if (key == "UNTIL") {
             int64_t utc = 0;
             bool allDay = false;
