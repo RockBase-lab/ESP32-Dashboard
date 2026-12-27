@@ -6,6 +6,7 @@
 #include <map>
 #include <string>
 
+#include "app/calendar/recurrence_rule.h"
 #include "app/calendar/timezone_resolver.h"
 
 namespace {
@@ -150,6 +151,29 @@ DateTimeParse parseDateTimeValue(const ParsedProperty &prop,
     return result;
 }
 
+// RECURRENCE-ID, EXDATE and RDATE are matched against occurrences in UTC, but
+// may be written in local time with a TZID. Returns the list converted to UTC.
+std::string dateListToUtc(const ParsedProperty &prop, const std::string &defaultTimezoneId) {
+    std::string out;
+    size_t start = 0;
+    while (start <= prop.value.size()) {
+        const size_t comma = prop.value.find(',', start);
+        const size_t end = comma == std::string::npos ? prop.value.size() : comma;
+        ParsedProperty item = prop;
+        item.value = prop.value.substr(start, end - start);
+        const DateTimeParse parsed = parseDateTimeValue(item, defaultTimezoneId);
+        if (!out.empty()) {
+            out += ',';
+        }
+        out += parsed.ok ? formatIcsDateTimeUtc(parsed.utc, parsed.allDay) : item.value;
+        if (comma == std::string::npos) {
+            break;
+        }
+        start = comma + 1;
+    }
+    return out;
+}
+
 int64_t parseDurationSeconds(const std::string &value) {
     bool inTime = false;
     int64_t total = 0;
@@ -222,6 +246,7 @@ IcsParseResult IcsParser::parse(const std::string &sourceId, IcsByteReader &read
     bool skipUntilEventEnd = false;
     bool inAlarm = false;
     CalendarEvent event;
+    std::vector<ParsedProperty> dateLists;
     int64_t durationSeconds = 0;
 
     while (true) {
@@ -277,6 +302,7 @@ IcsParseResult IcsParser::parse(const std::string &sourceId, IcsByteReader &read
             inAlarm = false;
             event = CalendarEvent{};
             event.sourceId = sourceId;
+            dateLists.clear();
             durationSeconds = 0;
             continue;
         }
@@ -297,6 +323,13 @@ IcsParseResult IcsParser::parse(const std::string &sourceId, IcsByteReader &read
             }
             if (event.allDay && event.endUtc == 0) {
                 event.endUtc = event.startUtc + 86400LL;
+            }
+            // Done here because DTSTART may follow EXDATE. All-day events keep
+            // the written date: midnight in UTC could be the previous day.
+            for (const ParsedProperty &list : dateLists) {
+                (list.name == "RDATE" ? event.rdate : event.exdate)
+                    .push_back(event.allDay ? list.value
+                                            : dateListToUtc(list, options.defaultTimezoneId));
             }
             if (!skipUntilEventEnd && validEvent(event) && sink.onEvent(event)) {
                 ++result.eventCount;
@@ -349,13 +382,11 @@ IcsParseResult IcsParser::parse(const std::string &sourceId, IcsByteReader &read
         } else if (prop.name == "STATUS") {
             event.status = parseStatus(prop.value);
         } else if (prop.name == "RECURRENCE-ID") {
-            event.recurrenceId = prop.value;
+            event.recurrenceId = dateListToUtc(prop, options.defaultTimezoneId);
         } else if (prop.name == "RRULE") {
             event.rrule = prop.value;
-        } else if (prop.name == "RDATE") {
-            event.rdate.push_back(prop.value);
-        } else if (prop.name == "EXDATE") {
-            event.exdate.push_back(prop.value);
+        } else if (prop.name == "RDATE" || prop.name == "EXDATE") {
+            dateLists.push_back(prop);
         }
     }
 

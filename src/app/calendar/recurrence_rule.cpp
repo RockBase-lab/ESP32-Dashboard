@@ -27,7 +27,7 @@ void recurrenceRuleCivilFromDays(int64_t z, int &year, unsigned &month, unsigned
     year += (month <= 2);
 }
 
-std::string upperAscii(std::string text) {
+std::string recurrenceRuleUpperAscii(std::string text) {
     std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) {
         return static_cast<char>(std::toupper(c));
     });
@@ -75,8 +75,8 @@ bool parseRecurrenceRule(const std::string &text, RecurrenceRule &rule) {
         if (eq == std::string::npos) {
             continue;
         }
-        const std::string key = upperAscii(part.substr(0, eq));
-        const std::string value = upperAscii(part.substr(eq + 1));
+        const std::string key = recurrenceRuleUpperAscii(part.substr(0, eq));
+        const std::string value = recurrenceRuleUpperAscii(part.substr(eq + 1));
         if (key == "FREQ") {
             if (value == "DAILY") parsed.frequency = RecurrenceFrequency::Daily;
             else if (value == "WEEKLY") parsed.frequency = RecurrenceFrequency::Weekly;

@@ -10,6 +10,8 @@
 #include "app/time/timezone_catalog.cpp"
 #include "app/calendar/timezone_resolver.cpp"
 #include "app/calendar/ics_parser.cpp"
+#include "app/calendar/recurrence_rule.cpp"
+#include "app/calendar/recurrence_engine.cpp"
 
 namespace {
 class CollectingSink final : public IcsEventSink {
@@ -27,6 +29,15 @@ IcsParseResult parseText(const std::string &sourceId, const std::string &ics,
     StringIcsByteReader bytes(ics);
     IcsParser parser;
     return parser.parse(sourceId, bytes, sink);
+}
+
+std::vector<CalendarEvent> expandText(const std::string &ics) {
+    CollectingSink sink;
+    parseText("calendar00", ics, sink);
+    // 2026-07-01 to 2026-08-15 UTC.
+    const RecurrenceWindow window{1782864000LL, 1786752000LL, 1783324800LL, 250};
+    SourceState state = SourceState::Ok;
+    return RecurrenceEngine().expand(sink.events, window, "Europe/Rome", state);
 }
 }  // namespace
 
@@ -204,6 +215,100 @@ void test_apple_fixture_parses_all_day_status_and_recurrence_fields() {
     TEST_ASSERT_EQUAL_STRING("20260728", sink.events[0].exdate[0].c_str());
 }
 
+void test_changed_series_instances_with_tzid_are_applied() {
+    // Every Monday at 10:00 in Rome (08:00 UTC): 6, 13, 20, 27 July and 3 August.
+    const std::string series =
+        "BEGIN:VEVENT\r\n"
+        "UID:series@example.com\r\n"
+        "SUMMARY:Series\r\n"
+        "DTSTART;TZID=Europe/Rome:20260706T100000\r\n"
+        "DTEND;TZID=Europe/Rome:20260706T110000\r\n"
+        "RRULE:FREQ=WEEKLY;UNTIL=20260804T000000Z\r\n";
+    const std::string deleted =
+        "EXDATE;TZID=Europe/Rome:20260713T100000,20260720T100000\r\n"
+        "END:VEVENT\r\n";
+    const std::string moved =
+        "BEGIN:VEVENT\r\n"
+        "UID:series@example.com\r\n"
+        "SUMMARY:Moved\r\n"
+        "RECURRENCE-ID;TZID=Europe/Rome:20260727T100000\r\n"
+        "DTSTART;TZID=Europe/Rome:20260728T150000\r\n"
+        "DTEND;TZID=Europe/Rome:20260728T160000\r\n"
+        "END:VEVENT\r\n";
+
+    const auto events = expandText("BEGIN:VCALENDAR\r\n" + series + deleted + moved +
+                                   "END:VCALENDAR\r\n");
+
+    TEST_ASSERT_EQUAL_UINT32(3, events.size());
+    TEST_ASSERT_EQUAL_INT64(1783324800LL, events[0].startUtc);
+    TEST_ASSERT_EQUAL_STRING("Moved", events[1].summary.c_str());
+    TEST_ASSERT_EQUAL_INT64(1785243600LL, events[1].startUtc);
+    TEST_ASSERT_EQUAL_INT64(1785744000LL, events[2].startUtc);
+}
+
+void test_cancelled_series_instance_with_tzid_is_removed() {
+    const auto events = expandText(
+        "BEGIN:VCALENDAR\r\n"
+        "BEGIN:VEVENT\r\n"
+        "UID:series@example.com\r\n"
+        "DTSTART;TZID=Europe/Rome:20260706T100000\r\n"
+        "RRULE:FREQ=WEEKLY;UNTIL=20260714T000000Z\r\n"
+        "END:VEVENT\r\n"
+        "BEGIN:VEVENT\r\n"
+        "UID:series@example.com\r\n"
+        "RECURRENCE-ID;TZID=Europe/Rome:20260713T100000\r\n"
+        "DTSTART;TZID=Europe/Rome:20260713T100000\r\n"
+        "STATUS:CANCELLED\r\n"
+        "END:VEVENT\r\n"
+        "END:VCALENDAR\r\n");
+
+    TEST_ASSERT_EQUAL_UINT32(1, events.size());
+    TEST_ASSERT_EQUAL_INT64(1783324800LL, events[0].startUtc);
+}
+
+void test_instance_moved_outside_window_leaves_its_old_slot() {
+    const auto events = expandText(
+        "BEGIN:VCALENDAR\r\n"
+        "BEGIN:VEVENT\r\n"
+        "UID:series@example.com\r\n"
+        "DTSTART:20260706T080000Z\r\n"
+        "RRULE:FREQ=WEEKLY;UNTIL=20260714T000000Z\r\n"
+        "END:VEVENT\r\n"
+        "BEGIN:VEVENT\r\n"
+        "UID:series@example.com\r\n"
+        "RECURRENCE-ID:20260713T080000Z\r\n"
+        "DTSTART:20261001T080000Z\r\n"
+        "END:VEVENT\r\n"
+        "END:VCALENDAR\r\n");
+
+    TEST_ASSERT_EQUAL_UINT32(1, events.size());
+    TEST_ASSERT_EQUAL_INT64(1783324800LL, events[0].startUtc);
+}
+
+void test_rdate_and_all_day_exdate_with_tzid() {
+    const auto events = expandText(
+        "BEGIN:VCALENDAR\r\n"
+        "BEGIN:VEVENT\r\n"
+        "UID:extra@example.com\r\n"
+        "DTSTART;TZID=Europe/Rome:20260706T100000\r\n"
+        "RDATE;TZID=Europe/Rome:20260709T100000\r\n"
+        "END:VEVENT\r\n"
+        "BEGIN:VEVENT\r\n"
+        "UID:allday@example.com\r\n"
+        // Some calendars write midnight here instead of a plain date.
+        "EXDATE;TZID=Europe/Rome:20260714T000000\r\n"
+        "DTSTART;VALUE=DATE:20260713\r\n"
+        "RRULE:FREQ=DAILY;UNTIL=20260715\r\n"
+        "END:VEVENT\r\n"
+        "END:VCALENDAR\r\n");
+
+    TEST_ASSERT_EQUAL_UINT32(4, events.size());
+    TEST_ASSERT_EQUAL_INT64(1783324800LL, events[0].startUtc);
+    TEST_ASSERT_EQUAL_INT64(1783584000LL, events[1].startUtc);
+    TEST_ASSERT_EQUAL_INT64(1783900800LL, events[2].startUtc);
+    TEST_ASSERT_EQUAL_INT64(1784073600LL, events[3].startUtc);
+}
+
 void test_malformed_event_is_skipped_and_later_event_survives() {
     const std::string ics =
         "BEGIN:VCALENDAR\n"
@@ -274,6 +379,10 @@ void setup() {
     RUN_TEST(test_google_fixture_converts_windows_tzid_to_utc);
     RUN_TEST(test_floating_datetime_uses_default_device_timezone);
     RUN_TEST(test_apple_fixture_parses_all_day_status_and_recurrence_fields);
+    RUN_TEST(test_changed_series_instances_with_tzid_are_applied);
+    RUN_TEST(test_cancelled_series_instance_with_tzid_is_removed);
+    RUN_TEST(test_instance_moved_outside_window_leaves_its_old_slot);
+    RUN_TEST(test_rdate_and_all_day_exdate_with_tzid);
     RUN_TEST(test_malformed_event_is_skipped_and_later_event_survives);
     RUN_TEST(test_source_without_vcalendar_returns_parse_error);
     RUN_TEST(test_truncated_calendar_reports_missing_calendar_end);

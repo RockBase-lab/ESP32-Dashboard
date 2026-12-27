@@ -9,6 +9,7 @@
 #include "app/calendar/calendar_models.cpp"
 #include "app/calendar/ics_line_reader.cpp"
 #include "app/calendar/ics_parser.cpp"
+#include "app/calendar/recurrence_rule.cpp"
 #include "app/time/timezone_catalog.cpp"
 #include "app/calendar/timezone_resolver.cpp"
 #include "app/calendar/calendar_page_adapter.cpp"
