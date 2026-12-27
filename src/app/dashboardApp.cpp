@@ -564,6 +564,10 @@ CalendarPageSnapshot syncCalendarPageSnapshot(const AppConfig &cfg, int64_t nowU
               calendarBoolText(!response.lastModified.empty()));
         RuntimeSourcePayload runtimePayload;
         const std::string cacheCategory = std::string("calendar/") + sourceId;
+        // The marker is missing when the slot was given to another calendar.
+        std::string cacheMarker;
+        const bool cacheUsable =
+            cacheReady && backend.getString(calendarSourceCacheMarkerKey(i), cacheMarker);
         if (response.state == SourceState::Ok && !response.payload.empty()) {
             runtimePayload.status.state = SourceState::Ok;
             runtimePayload.status.sourceId = cacheCategory;
@@ -572,7 +576,7 @@ CalendarPageSnapshot syncCalendarPageSnapshot(const AppConfig &cfg, int64_t nowU
             runtimePayload.status.itemCount = static_cast<uint32_t>(response.payload.size());
             runtimePayload.payload = response.payload;
             runtimePayload.message = "Live data pending validation";
-        } else if (response.notModified && cacheReady) {
+        } else if (response.notModified && cacheUsable) {
             const CacheReadResult cached = cache.read(cacheCategory);
             if (cached.ok) {
                 runtimePayload.status.state = SourceState::Ok;
@@ -588,7 +592,7 @@ CalendarPageSnapshot syncCalendarPageSnapshot(const AppConfig &cfg, int64_t nowU
                 runtimePayload.empty = true;
                 runtimePayload.message = "Calendar returned not-modified but cache is unavailable";
             }
-        } else if (cacheReady) {
+        } else if (cacheUsable) {
             runtimePayload = resolveRuntimeSourcePayload(
                 cache, cacheCategory, response, nowUtc,
                 "Calendar source has no live data and no cache");
@@ -613,6 +617,7 @@ CalendarPageSnapshot syncCalendarPageSnapshot(const AppConfig &cfg, int64_t nowU
                   static_cast<unsigned>(i), sourceStateName(runtimePayload.status.state),
                   response.statusCode, static_cast<unsigned>(response.bytesRead),
                   static_cast<unsigned>(runtimePayload.payload.size()));
+            usedStaleCalendar = true;  // events of this calendar are missing
             continue;
         }
 
@@ -634,6 +639,7 @@ CalendarPageSnapshot syncCalendarPageSnapshot(const AppConfig &cfg, int64_t nowU
                   static_cast<unsigned>(parsed.lineCount),
                   static_cast<unsigned>(parsed.eventCount),
                   static_cast<unsigned>(parsed.skippedCount));
+            usedStaleCalendar = true;
             continue;
         }
 
