@@ -326,14 +326,21 @@ std::vector<CalendarEvent> RecurrenceEngine::expand(const std::vector<CalendarEv
                 ++produced;
             }
         } else if (rule.frequency == RecurrenceFrequency::Weekly) {
-            const std::vector<int> weekdays = byDaysFor(rule, fallbackWeekday);
+            // With an interval it matters which days belong to the same week.
+            const auto positionInWeek = [&rule](int weekday) {
+                return (weekday - rule.weekStart + 7) % 7;
+            };
+            std::vector<int> weekdays = byDaysFor(rule, fallbackWeekday);
+            std::sort(weekdays.begin(), weekdays.end(), [&](int a, int b) {
+                return positionInWeek(a) < positionInWeek(b);
+            });
             int produced = 0;
             int week = 0;
             while (true) {
                 const int64_t weekBase = master.startUtc + static_cast<int64_t>(week) * rule.interval * 7LL * 86400LL;
                 bool anyInWeek = false;
                 for (int weekday : weekdays) {
-                    const int delta = weekday - fallbackWeekday;
+                    const int delta = positionInWeek(weekday) - positionInWeek(fallbackWeekday);
                     const int64_t startUtc = occurrenceStartForDay(weekBase, delta);
                     if (startUtc < master.startUtc && week == 0) {
                         continue;
