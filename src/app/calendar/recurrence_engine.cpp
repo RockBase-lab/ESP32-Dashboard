@@ -331,7 +331,6 @@ std::vector<CalendarEvent> RecurrenceEngine::expand(const std::vector<CalendarEv
             int week = 0;
             while (true) {
                 const int64_t weekBase = master.startUtc + static_cast<int64_t>(week) * rule.interval * 7LL * 86400LL;
-                bool anyInWeek = false;
                 for (int weekday : weekdays) {
                     const int delta = weekday - fallbackWeekday;
                     const int64_t startUtc = occurrenceStartForDay(weekBase, delta);
@@ -356,21 +355,14 @@ std::vector<CalendarEvent> RecurrenceEngine::expand(const std::vector<CalendarEv
                     }
                     occurrences[key] = makeOccurrence(master, startUtc, key);
                     ++produced;
-                    anyInWeek = true;
                 }
                 if (rule.count > 0 && produced >= rule.count) {
-                    break;
-                }
-                if (!anyInWeek && week > 260) {
                     break;
                 }
                 if (weekBase > endLimit) {
                     break;
                 }
                 ++week;
-                if (week > 520) {
-                    break;
-                }
             }
         } else if (rule.frequency == RecurrenceFrequency::Monthly) {
             TimezoneResolver resolver;
@@ -378,10 +370,15 @@ std::vector<CalendarEvent> RecurrenceEngine::expand(const std::vector<CalendarEv
             const LocalDateTime masterLocal =
                 localStartForEvent(master, defaultTimezoneId, resolver);
             int produced = 0;
-            for (int monthStep = 0; monthStep <= 240; monthStep += rule.interval) {
+            for (int monthStep = 0;; monthStep += rule.interval) {
                 int year = masterLocal.year;
                 int month = masterLocal.month;
                 addMonths(masterLocal.year, masterLocal.month, monthStep, year, month);
+                // One day of margin for the timezone.
+                if (recurrenceEngineDaysFromCivil(year, static_cast<unsigned>(month), 1) >
+                    endLimit / 86400LL + 1) {
+                    break;
+                }
                 const std::vector<int> candidateDays =
                     monthlyCandidateDays(rule, masterLocal, year, month);
                 bool stop = false;
