@@ -315,6 +315,7 @@ std::vector<CalendarEvent> RecurrenceEngine::expand(const std::vector<CalendarEv
                 if (startUtc > endLimit) {
                     break;
                 }
+                ++produced;  // also counts occurrences that are not shown
                 if (!isWithinWindow(startUtc, window)) {
                     continue;
                 }
@@ -323,7 +324,6 @@ std::vector<CalendarEvent> RecurrenceEngine::expand(const std::vector<CalendarEv
                     continue;
                 }
                 occurrences[key] = makeOccurrence(master, startUtc, key);
-                ++produced;
             }
         } else if (rule.frequency == RecurrenceFrequency::Weekly) {
             const std::vector<int> weekdays = byDaysFor(rule, fallbackWeekday);
@@ -347,6 +347,7 @@ std::vector<CalendarEvent> RecurrenceEngine::expand(const std::vector<CalendarEv
                     if (startUtc > endLimit) {
                         continue;
                     }
+                    ++produced;  // also counts occurrences that are not shown
                     if (!isWithinWindow(startUtc, window)) {
                         continue;
                     }
@@ -355,7 +356,6 @@ std::vector<CalendarEvent> RecurrenceEngine::expand(const std::vector<CalendarEv
                         continue;
                     }
                     occurrences[key] = makeOccurrence(master, startUtc, key);
-                    ++produced;
                     anyInWeek = true;
                 }
                 if (rule.count > 0 && produced >= rule.count) {
@@ -406,6 +406,7 @@ std::vector<CalendarEvent> RecurrenceEngine::expand(const std::vector<CalendarEv
                         stop = true;
                         break;
                     }
+                    ++produced;  // also counts occurrences that are not shown
                     if (!isWithinWindow(startUtc, window)) {
                         continue;
                     }
@@ -414,7 +415,6 @@ std::vector<CalendarEvent> RecurrenceEngine::expand(const std::vector<CalendarEv
                         continue;
                     }
                     occurrences[key] = makeOccurrence(master, startUtc, key);
-                    ++produced;
                 }
                 if (stop || (rule.count > 0 && produced >= rule.count)) {
                     break;

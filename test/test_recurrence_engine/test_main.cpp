@@ -48,7 +48,8 @@ void test_exdate_removes_matching_instance_and_rdate_adds_one() {
 
     TEST_ASSERT_EQUAL_UINT32(3, expanded.size());
     TEST_ASSERT_EQUAL_INT64(1784552400LL, expanded[0].startUtc);
-    TEST_ASSERT_EQUAL_INT64(1785762000LL, expanded[2].startUtc);
+    TEST_ASSERT_EQUAL_INT64(1785762000LL, expanded[1].startUtc);
+    TEST_ASSERT_EQUAL_INT64(1786366800LL, expanded[2].startUtc);
 }
 
 void test_override_replaces_instance_and_cancelled_removes_it() {
@@ -132,6 +133,40 @@ void test_monthly_bysetpos_expands_last_weekday_of_month() {
     TEST_ASSERT_EQUAL_INT64(1790758800LL, expanded[2].startUtc);
 }
 
+void test_count_includes_past_and_deleted_occurrences() {
+    // The series starts on Monday 2026-07-20 13:00 UTC.
+    const auto daysFrom = [](const char *rrule, int64_t windowStartDay, const char *exdate) {
+        const int64_t day = 86400LL;
+        CalendarEvent event = baseWeekly();
+        event.rrule = rrule;
+        if (exdate[0] != '\0') {
+            event.exdate.push_back(exdate);
+        }
+        const int64_t windowStart = event.startUtc + windowStartDay * day;
+        RecurrenceWindow window{windowStart, windowStart + 100LL * day, windowStart, 250};
+        SourceState state = SourceState::Ok;
+        std::string out;
+        for (const CalendarEvent &item :
+             RecurrenceEngine().expand({event}, window, "Etc/UTC", state)) {
+            out += std::to_string((item.startUtc - event.startUtc) / day) + " ";
+        }
+        return out;
+    };
+    TEST_ASSERT_EQUAL_STRING("2 3 4 ", daysFrom("FREQ=DAILY;COUNT=5", 2, "").c_str());
+    TEST_ASSERT_EQUAL_STRING("", daysFrom("FREQ=DAILY;COUNT=5", 5, "").c_str());
+    TEST_ASSERT_EQUAL_STRING("0 2 ", daysFrom("FREQ=DAILY;COUNT=3", 0, "20260721T130000Z").c_str());
+
+    TEST_ASSERT_EQUAL_STRING("14 21 ", daysFrom("FREQ=WEEKLY;COUNT=4", 10, "").c_str());
+    TEST_ASSERT_EQUAL_STRING("", daysFrom("FREQ=WEEKLY;COUNT=4", 22, "").c_str());
+    TEST_ASSERT_EQUAL_STRING("0 14 ", daysFrom("FREQ=WEEKLY;COUNT=3", 0, "20260727T130000Z").c_str());
+    TEST_ASSERT_EQUAL_STRING("7 9 ", daysFrom("FREQ=WEEKLY;COUNT=4;BYDAY=MO,WE", 3, "").c_str());
+
+    // 20 August, 20 September, then the series is over.
+    TEST_ASSERT_EQUAL_STRING("31 62 ", daysFrom("FREQ=MONTHLY;COUNT=3", 10, "").c_str());
+    TEST_ASSERT_EQUAL_STRING("", daysFrom("FREQ=MONTHLY;COUNT=3", 63, "").c_str());
+    TEST_ASSERT_EQUAL_STRING("0 62 ", daysFrom("FREQ=MONTHLY;COUNT=3", 0, "20260820T130000Z").c_str());
+}
+
 void setup() {
     UNITY_BEGIN();
     RUN_TEST(test_weekly_rule_expands_count_in_window);
@@ -140,6 +175,7 @@ void setup() {
     RUN_TEST(test_global_capacity_sets_limit_state);
     RUN_TEST(test_monthly_bymonthday_expands_fixed_month_dates);
     RUN_TEST(test_monthly_bysetpos_expands_last_weekday_of_month);
+    RUN_TEST(test_count_includes_past_and_deleted_occurrences);
     UNITY_END();
 }
 
