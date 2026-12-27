@@ -95,7 +95,9 @@ bool parseRecurrenceRule(const std::string &text, RecurrenceRule &rule) {
         } else if (key == "BYDAY") {
             for (const std::string &token : split(value, ',')) {
                 std::string day = token;
+                int ordinal = 0;
                 if (day.size() > 2) {
+                    ordinal = std::atoi(day.substr(0, day.size() - 2).c_str());
                     day = day.substr(day.size() - 2);
                 }
                 if (day == "SU") parsed.byWeekdays.push_back(0);
@@ -105,6 +107,7 @@ bool parseRecurrenceRule(const std::string &text, RecurrenceRule &rule) {
                 else if (day == "TH") parsed.byWeekdays.push_back(4);
                 else if (day == "FR") parsed.byWeekdays.push_back(5);
                 else if (day == "SA") parsed.byWeekdays.push_back(6);
+                parsed.byWeekdayOrdinals.resize(parsed.byWeekdays.size(), ordinal);
             }
         } else if (key == "BYMONTHDAY") {
             for (const std::string &token : split(value, ',')) {
