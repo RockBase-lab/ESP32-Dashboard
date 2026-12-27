@@ -266,6 +266,25 @@ void test_truncated_calendar_reports_missing_calendar_end() {
                             static_cast<uint8_t>(result.error));
 }
 
+void test_dates_before_1970_are_kept() {
+    const auto startOf = [](const std::string &dtstart) {
+        CollectingSink sink;
+        parseText("calendar00",
+                  "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:old@example.com\r\n" + dtstart +
+                      "\r\nRRULE:FREQ=YEARLY\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+                  sink);
+        TEST_ASSERT_EQUAL_UINT32(1, sink.events.size());
+        TEST_ASSERT_TRUE(sink.events[0].endUtc >= sink.events[0].startUtc);
+        TEST_ASSERT_TRUE(sink.events[0].endUtc <= sink.events[0].startUtc + 86400LL);
+        return sink.events[0].startUtc;
+    };
+    TEST_ASSERT_EQUAL_INT64(-126403200LL, startOf("DTSTART;VALUE=DATE:19651230"));
+    TEST_ASSERT_EQUAL_INT64(-31708800LL, startOf("DTSTART;VALUE=DATE:19681230"));
+    TEST_ASSERT_EQUAL_INT64(0LL, startOf("DTSTART;VALUE=DATE:19700101"));
+    TEST_ASSERT_EQUAL_INT64(-149439600LL, startOf("DTSTART:19650407T090000Z"));
+    TEST_ASSERT_EQUAL_INT64(1798588800LL, startOf("DTSTART;VALUE=DATE:20261230"));
+}
+
 void setup() {
     UNITY_BEGIN();
     RUN_TEST(test_google_fixture_parses_folded_escaped_utc_event);
@@ -277,6 +296,7 @@ void setup() {
     RUN_TEST(test_malformed_event_is_skipped_and_later_event_survives);
     RUN_TEST(test_source_without_vcalendar_returns_parse_error);
     RUN_TEST(test_truncated_calendar_reports_missing_calendar_end);
+    RUN_TEST(test_dates_before_1970_are_kept);
     UNITY_END();
 }
 

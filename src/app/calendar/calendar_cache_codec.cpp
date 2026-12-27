@@ -24,8 +24,8 @@ CalendarEvent readEvent(JsonObjectConst obj) {
     event.summary = obj["summary"] | "";
     event.location = obj["location"] | "";
     event.description = obj["description"] | "";
-    event.startUtc = obj["startUtc"] | 0;
-    event.endUtc = obj["endUtc"] | 0;
+    event.startUtc = obj["startUtc"] | static_cast<int64_t>(0);
+    event.endUtc = obj["endUtc"] | static_cast<int64_t>(0);
     event.allDay = obj["allDay"] | false;
     event.sequence = obj["sequence"] | 0;
     event.dtstampUtc = obj["dtstampUtc"] | 0;

@@ -132,6 +132,87 @@ void test_monthly_bysetpos_expands_last_weekday_of_month() {
     TEST_ASSERT_EQUAL_INT64(1790758800LL, expanded[2].startUtc);
 }
 
+void test_yearly_rule_expands_in_window() {
+    const int64_t day = 86400LL;
+    const int64_t birthday = 1798588800LL;  // Wednesday 2026-12-30
+    const auto starts = [&](const char *firstDate, const char *rrule, int64_t now) {
+        CalendarEvent event;
+        event.sourceId = "calendar00";
+        event.uid = "birthday@example.com";
+        event.summary = "Birthday";
+        TEST_ASSERT_TRUE(parseIcsDateTimeUtc(firstDate, event.startUtc, event.allDay));
+        event.endUtc = event.startUtc + day;
+        event.rrule = rrule;
+        event.exdate.push_back("20271230");
+        RecurrenceWindow window{now - 7 * day, now + 35 * day, now, 250};
+        SourceState state = SourceState::Ok;
+        std::vector<int64_t> out;
+        for (const CalendarEvent &item :
+             RecurrenceEngine().expand({event}, window, "Europe/Rome", state)) {
+            TEST_ASSERT_TRUE(item.allDay);
+            TEST_ASSERT_EQUAL_INT64(item.startUtc + day, item.endUtc);
+            out.push_back(item.startUtc);
+        }
+        return out;
+    };
+
+    for (const char *first : {"20261230", "20201230", "19681230", "16041230"}) {
+        const auto found = starts(first, "FREQ=YEARLY", birthday - 3 * day);
+        TEST_ASSERT_EQUAL_UINT32(1, found.size());
+        TEST_ASSERT_EQUAL_INT64(birthday, found[0]);
+    }
+    const auto count = [&](const char *first, const char *rrule, int64_t now) {
+        return static_cast<uint32_t>(starts(first, rrule, now).size());
+    };
+    const int64_t now = birthday - 3 * day;
+    TEST_ASSERT_EQUAL_UINT32(0, count("20201230", "FREQ=YEARLY", now + 365 * day));  // EXDATE
+    TEST_ASSERT_EQUAL_UINT32(1, count("20201230", "FREQ=YEARLY;COUNT=7", now));
+    TEST_ASSERT_EQUAL_UINT32(0, count("20201230", "FREQ=YEARLY;COUNT=6", now));
+    TEST_ASSERT_EQUAL_UINT32(1, count("20201230", "FREQ=YEARLY;UNTIL=20261230", now));
+    TEST_ASSERT_EQUAL_UINT32(0, count("20201230", "FREQ=YEARLY;UNTIL=20261229", now));
+    TEST_ASSERT_EQUAL_UINT32(1, count("20201230", "FREQ=YEARLY;INTERVAL=3", now));
+    TEST_ASSERT_EQUAL_UINT32(0, count("20201230", "FREQ=YEARLY;INTERVAL=4", now));
+    TEST_ASSERT_EQUAL_UINT32(1, count("20201230", "FREQ=YEARLY;BYMONTH=12;BYMONTHDAY=30", now));
+    TEST_ASSERT_EQUAL_UINT32(2, count("20200125", "FREQ=YEARLY;BYMONTH=1,12;BYMONTHDAY=25", now));
+    TEST_ASSERT_EQUAL_UINT32(0, count("20200610", "FREQ=YEARLY", now));
+
+    // 29 February exists only in leap years, the last day of February always.
+    const int64_t february2027 = 1803427200LL;  // 2027-02-24
+    TEST_ASSERT_EQUAL_UINT32(0, count("20240229", "FREQ=YEARLY", february2027));
+    TEST_ASSERT_EQUAL_UINT32(1, count("20240229", "FREQ=YEARLY", february2027 + 365 * day));
+    TEST_ASSERT_EQUAL_UINT32(
+        1, count("20240229", "FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=-1", february2027));
+}
+
+void test_yearly_rule_keeps_local_time() {
+    // 10:00 in Rome on 27 March: UTC+2 in 2022, still UTC+1 in 2027.
+    CalendarEvent event;
+    event.sourceId = "calendar00";
+    event.uid = "anniversary@example.com";
+    event.startTzid = "Europe/Rome";
+    event.startFloating = true;
+    event.startUtc = 1648368000LL;
+    event.endUtc = 1648371600LL;
+    event.rrule = "FREQ=YEARLY";
+    const int64_t expected = 1806138000LL;
+    RecurrenceWindow window{expected - 86400LL, expected + 86400LL, expected, 250};
+    SourceState state = SourceState::Ok;
+
+    const auto expanded = RecurrenceEngine().expand({event}, window, "Etc/UTC", state);
+    TEST_ASSERT_EQUAL_UINT32(1, expanded.size());
+    TEST_ASSERT_EQUAL_INT64(expected, expanded[0].startUtc);
+    TEST_ASSERT_EQUAL_INT64(expected + 3600LL, expanded[0].endUtc);
+
+    event.startUtc = -149439600LL;  // 1965-04-07 09:00 UTC
+    event.endUtc = event.startUtc + 3600LL;
+    event.startTzid = "Etc/UTC";
+    const int64_t april = 1807088400LL;  // 2027-04-07 09:00 UTC
+    window = RecurrenceWindow{april - 86400LL, april + 86400LL, april, 250};
+    const auto old = RecurrenceEngine().expand({event}, window, "Etc/UTC", state);
+    TEST_ASSERT_EQUAL_UINT32(1, old.size());
+    TEST_ASSERT_EQUAL_INT64(april, old[0].startUtc);
+}
+
 void setup() {
     UNITY_BEGIN();
     RUN_TEST(test_weekly_rule_expands_count_in_window);
@@ -140,6 +221,8 @@ void setup() {
     RUN_TEST(test_global_capacity_sets_limit_state);
     RUN_TEST(test_monthly_bymonthday_expands_fixed_month_dates);
     RUN_TEST(test_monthly_bysetpos_expands_last_weekday_of_month);
+    RUN_TEST(test_yearly_rule_expands_in_window);
+    RUN_TEST(test_yearly_rule_keeps_local_time);
     UNITY_END();
 }
 

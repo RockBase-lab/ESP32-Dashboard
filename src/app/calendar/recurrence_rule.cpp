@@ -113,6 +113,14 @@ bool parseRecurrenceRule(const std::string &text, RecurrenceRule &rule) {
                     parsed.byMonthDays.push_back(day);
                 }
             }
+        } else if (key == "BYMONTH") {
+            for (const std::string &token : split(value, ',')) {
+                const int month = std::atoi(token.c_str());
+                if (month >= 1 && month <= 12) {
+                    parsed.byMonths.push_back(month);
+                }
+            }
+            std::sort(parsed.byMonths.begin(), parsed.byMonths.end());
         } else if (key == "BYSETPOS") {
             for (const std::string &token : split(value, ',')) {
                 const int pos = std::atoi(token.c_str());

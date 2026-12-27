@@ -60,10 +60,11 @@ int recurrenceEngineWeekdayForDate(int year, int month, int day) {
 }
 
 LocalDateTime localDateTimeFromEpoch(int64_t epochSeconds) {
-    const int64_t days = epochSeconds / 86400LL;
+    int64_t days = epochSeconds / 86400LL;
     int rem = static_cast<int>(epochSeconds % 86400LL);
     if (rem < 0) {
         rem += 86400;
+        --days;
     }
     int year = 1970;
     unsigned month = 1;
@@ -232,6 +233,63 @@ void appendExplicitOccurrence(std::map<std::string, CalendarEvent> &occurrences,
     if (it == occurrences.end() || betterOverride(event, it->second)) {
         occurrences[key] = event;
     }
+}
+
+// Start times of a yearly event inside the window.
+std::vector<int64_t> yearlyStarts(const CalendarEvent &master, const RecurrenceRule &rule,
+                                  const std::string &eventZone, const RecurrenceWindow &window,
+                                  int64_t endLimit) {
+    std::vector<int64_t> starts;
+    if (!rule.byWeekdays.empty()) {
+        // Weekday rules ("4th Thursday of November") are not supported yet.
+        if (isWithinWindow(master.startUtc, window)) {
+            starts.push_back(master.startUtc);
+        }
+        return starts;
+    }
+
+    const TimezoneResolver resolver;
+    // All-day dates are stored as midnight UTC.
+    const std::string zone = master.allDay ? "Etc/UTC" : eventZone;
+    const LocalDateTime first = localDateTimeFromEpoch(resolver.fromUtc(zone, master.startUtc));
+    std::vector<int> months = rule.byMonths;
+    if (months.empty()) {
+        if (rule.byMonthDays.empty()) {
+            months.push_back(first.month);
+        } else {
+            months = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12};
+        }
+    }
+
+    const int interval = std::min(rule.interval, 1000);
+    const int lastYear = localDateTimeFromEpoch(endLimit).year + 1;
+    int year = first.year;
+    if (rule.count == 0 && window.startUtc > 0) {
+        // Nothing to count, so go straight to the year before the window.
+        const int skipped = localDateTimeFromEpoch(window.startUtc).year - 1 - year;
+        year += std::max(0, skipped / interval) * interval;
+    }
+    int produced = 0;
+    for (; year <= lastYear; year += interval) {
+        for (int month : months) {
+            for (int day : monthlyCandidateDays(rule, first, year, month)) {
+                const int64_t startUtc = resolver.toUtc(
+                    zone, LocalDateTime{year, month, day, first.hour, first.minute, first.second});
+                if (startUtc < master.startUtc) {
+                    continue;
+                }
+                if (startUtc > endLimit || (rule.untilUtc > 0 && startUtc > rule.untilUtc) ||
+                    (rule.count > 0 && produced >= rule.count)) {
+                    return starts;
+                }
+                ++produced;
+                if (isWithinWindow(startUtc, window)) {
+                    starts.push_back(startUtc);
+                }
+            }
+        }
+    }
+    return starts;
 }
 }  // namespace
 
@@ -418,6 +476,15 @@ std::vector<CalendarEvent> RecurrenceEngine::expand(const std::vector<CalendarEv
                 }
                 if (stop || (rule.count > 0 && produced >= rule.count)) {
                     break;
+                }
+            }
+        } else if (rule.frequency == RecurrenceFrequency::Yearly) {
+            for (int64_t startUtc :
+                 yearlyStarts(master, rule, timezoneForEvent(master, defaultTimezoneId), window,
+                              endLimit)) {
+                const std::string id = canonicalOccurrenceId(startUtc, master.allDay);
+                if (!containsId(masterExclusions, id)) {
+                    appendExplicitOccurrence(occurrences, makeOccurrence(master, startUtc, id));
                 }
             }
         } else {
