@@ -50,12 +50,29 @@ static GxEPD2_GFX *_activeDisplay = &_ssd1683;
 static const char *_activeDriverName = "SSD1683";
 static uint8_t _busyActiveLevel = HIGH;
 
+// Driver confirmed by auto-detection. Detection takes a full refresh and leaves
+// the panel white, so its result is kept during deep sleep. RTC data is
+// initialised again on power-up and any other reset, so the panel is then
+// detected anew.
+static constexpr uint8_t DRIVER_UNKNOWN = 0xFF;
+RTC_DATA_ATTR static uint8_t s_confirmedDriver = DRIVER_UNKNOWN;
+// A full refresh of a tri-color panel takes many seconds.
+static constexpr uint32_t MIN_FULL_REFRESH_MS = 3000;
+
 // ─── EpdDriver adapter ────────────────────────────────────────────────────
 class EpdDriver final : public IEpdDriver {
 public:
     void init(bool initialPowerOn) override {
         SPI.begin(PIN_EPD_SCK, PIN_EPD_MISO, PIN_EPD_MOSI, PIN_EPD_CS);
         gpio_hold_dis(static_cast<gpio_num_t>(PIN_EPD_RST));
+#if EPD_DRIVER_MODE == 2
+        if (s_confirmedDriver != DRIVER_UNKNOWN) {
+            activateDriver(s_confirmedDriver);
+            Serial.printf("[EPDDetect] %s remembered from the previous wake\n", _activeDriverName);
+            initActive(true);
+            return;
+        }
+#endif
         selectDriver();
 #if EPD_DRIVER_MODE == 2
         // Probe before normal rendering. In particular, never initialize an
@@ -69,7 +86,16 @@ public:
 
     void hibernate() override { _activeDisplay->hibernate(); }
     void firstPage() override { _activeDisplay->firstPage(); }
-    bool nextPage() override { return _activeDisplay->nextPage(); }
+    bool nextPage() override {
+        const uint32_t startedMs = millis();
+        const bool more = _activeDisplay->nextPage();
+        // The last page also refreshes the panel. Too fast means that the panel
+        // did not respond: detect it again on the next wake.
+        if (!more && millis() - startedMs < MIN_FULL_REFRESH_MS) {
+            s_confirmedDriver = DRIVER_UNKNOWN;
+        }
+        return more;
+    }
 
 private:
     struct BusyProbe {
@@ -190,7 +216,7 @@ private:
         // A correct tri-color full refresh is active for several seconds and
         // then releases BUSY. Requiring both phases rejects wrong drivers and
         // a floating BUSY pin stuck at either level.
-        return activeMs >= 3000 && idleMs >= 20;
+        return activeMs >= MIN_FULL_REFRESH_MS && idleMs >= 20;
     }
 
     static void autoDetect() {
@@ -211,6 +237,7 @@ private:
             if (ok) {
                 Serial.printf("[EPDDetect] selected %s\n", _activeDriverName);
                 Serial.flush();
+                s_confirmedDriver = candidates[i];
                 return;
             }
         }
