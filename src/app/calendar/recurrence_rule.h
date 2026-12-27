@@ -17,6 +17,7 @@ struct RecurrenceRule {
     RecurrenceFrequency frequency = RecurrenceFrequency::Unknown;
     int interval = 1;
     int count = 0;
+    int weekStart = 1;  // WKST, Monday unless given
     int64_t untilUtc = 0;
     std::vector<int> byWeekdays;
     std::vector<int> byMonthDays;

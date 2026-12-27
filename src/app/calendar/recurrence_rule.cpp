@@ -106,6 +106,12 @@ bool parseRecurrenceRule(const std::string &text, RecurrenceRule &rule) {
                 else if (day == "FR") parsed.byWeekdays.push_back(5);
                 else if (day == "SA") parsed.byWeekdays.push_back(6);
             }
+        } else if (key == "WKST") {
+            static const std::string kDays = "SUMOTUWETHFRSA";
+            const size_t position = value.size() == 2 ? kDays.find(value) : std::string::npos;
+            if (position != std::string::npos && position % 2 == 0) {
+                parsed.weekStart = static_cast<int>(position / 2);
+            }
         } else if (key == "BYMONTHDAY") {
             for (const std::string &token : split(value, ',')) {
                 const int day = std::atoi(token.c_str());

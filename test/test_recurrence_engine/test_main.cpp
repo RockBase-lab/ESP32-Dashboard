@@ -132,6 +132,36 @@ void test_monthly_bysetpos_expands_last_weekday_of_month() {
     TEST_ASSERT_EQUAL_INT64(1790758800LL, expanded[2].startUtc);
 }
 
+void test_every_other_week_uses_the_week_start() {
+    // The series starts on Monday 2026-11-30.
+    const auto daysOf = [](const char *rrule) {
+        CalendarEvent event;
+        event.sourceId = "calendar00";
+        event.uid = "biweekly@example.com";
+        TEST_ASSERT_TRUE(parseIcsDateTimeUtc("20261130T100000Z", event.startUtc, event.allDay));
+        event.endUtc = event.startUtc + 3600LL;
+        event.rrule = rrule;
+        RecurrenceWindow window{event.startUtc, event.startUtc + 34LL * 86400LL, event.startUtc,
+                                250};
+        SourceState state = SourceState::Ok;
+        std::string out;
+        for (const CalendarEvent &item :
+             RecurrenceEngine().expand({event}, window, "Etc/UTC", state)) {
+            out += formatIcsDateTimeUtc(item.startUtc).substr(4, 4) + " ";
+        }
+        return out;
+    };
+    // Sunday ends the week, unless the week starts on Sunday.
+    TEST_ASSERT_EQUAL_STRING("1130 1206 1214 1220 1228 0103 ",
+                             daysOf("FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,SU").c_str());
+    TEST_ASSERT_EQUAL_STRING("1130 1206 1214 1220 1228 0103 ",
+                             daysOf("FREQ=WEEKLY;WKST=MO;INTERVAL=2;BYDAY=SU,MO").c_str());
+    TEST_ASSERT_EQUAL_STRING("1130 1213 1214 1227 1228 ",
+                             daysOf("FREQ=WEEKLY;WKST=SU;INTERVAL=2;BYDAY=MO,SU").c_str());
+    TEST_ASSERT_EQUAL_STRING("1130 1206 1214 ",
+                             daysOf("FREQ=WEEKLY;INTERVAL=2;COUNT=3;BYDAY=MO,SU").c_str());
+}
+
 void setup() {
     UNITY_BEGIN();
     RUN_TEST(test_weekly_rule_expands_count_in_window);
@@ -140,6 +170,7 @@ void setup() {
     RUN_TEST(test_global_capacity_sets_limit_state);
     RUN_TEST(test_monthly_bymonthday_expands_fixed_month_dates);
     RUN_TEST(test_monthly_bysetpos_expands_last_weekday_of_month);
+    RUN_TEST(test_every_other_week_uses_the_week_start);
     UNITY_END();
 }
 
