@@ -132,6 +132,40 @@ void test_monthly_bysetpos_expands_last_weekday_of_month() {
     TEST_ASSERT_EQUAL_INT64(1790758800LL, expanded[2].startUtc);
 }
 
+void test_monthly_byday_with_week_number() {
+    // 2026-07-01 13:00 UTC; the window covers July and August 2026.
+    const int64_t first = 1782910800LL;
+    const auto days = [&](const char *rrule) {
+        CalendarEvent event;
+        event.sourceId = "calendar00";
+        event.uid = "monthly-weekday@example.com";
+        event.startUtc = first;
+        event.endUtc = first + 3600LL;
+        event.rrule = rrule;
+        RecurrenceWindow window{first, first + 61LL * 86400LL, first, 250};
+        SourceState state = SourceState::Ok;
+        std::string out;
+        for (const CalendarEvent &item :
+             RecurrenceEngine().expand({event}, window, "Etc/UTC", state)) {
+            out += formatIcsDateTimeUtc(item.startUtc).substr(4, 4) + " ";
+        }
+        return out;
+    };
+    TEST_ASSERT_EQUAL_STRING("0714 0811 ", days("FREQ=MONTHLY;BYDAY=2TU").c_str());
+    TEST_ASSERT_EQUAL_STRING("0701 0805 ", days("FREQ=MONTHLY;BYDAY=+1WE").c_str());
+    TEST_ASSERT_EQUAL_STRING("0731 0828 ", days("FREQ=MONTHLY;BYDAY=-1FR").c_str());
+    TEST_ASSERT_EQUAL_STRING("0724 0821 ", days("FREQ=MONTHLY;BYDAY=-2FR").c_str());
+    // July has five Wednesdays, August only four.
+    TEST_ASSERT_EQUAL_STRING("0729 ", days("FREQ=MONTHLY;BYDAY=5WE").c_str());
+    TEST_ASSERT_EQUAL_STRING("0706 0717 0803 0821 ",
+                             days("FREQ=MONTHLY;BYDAY=1MO,3FR").c_str());
+    TEST_ASSERT_EQUAL_STRING("0707 0714 0721 0728 0804 0811 0818 0825 ",
+                             days("FREQ=MONTHLY;BYDAY=TU").c_str());
+    // The second Tuesday, written as a weekday within a range of dates.
+    TEST_ASSERT_EQUAL_STRING(
+        "0714 0811 ", days("FREQ=MONTHLY;BYDAY=TU;BYMONTHDAY=8,9,10,11,12,13,14").c_str());
+}
+
 void setup() {
     UNITY_BEGIN();
     RUN_TEST(test_weekly_rule_expands_count_in_window);
@@ -140,6 +174,7 @@ void setup() {
     RUN_TEST(test_global_capacity_sets_limit_state);
     RUN_TEST(test_monthly_bymonthday_expands_fixed_month_dates);
     RUN_TEST(test_monthly_bysetpos_expands_last_weekday_of_month);
+    RUN_TEST(test_monthly_byday_with_week_number);
     UNITY_END();
 }
 

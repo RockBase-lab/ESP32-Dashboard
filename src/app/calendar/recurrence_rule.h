@@ -19,6 +19,8 @@ struct RecurrenceRule {
     int count = 0;
     int64_t untilUtc = 0;
     std::vector<int> byWeekdays;
+    // One entry per weekday: 2 = second in the month, -1 = last, 0 = every.
+    std::vector<int> byWeekdayOrdinals;
     std::vector<int> byMonthDays;
     std::vector<int> bySetPositions;
 };

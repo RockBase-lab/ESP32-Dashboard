@@ -102,6 +102,27 @@ void appendUniqueDay(std::vector<int> &days, int day) {
     }
 }
 
+// BYDAY within a month: "TU" is every Tuesday, "2TU" the second, "-1TU" the last.
+bool matchesWeekday(const RecurrenceRule &rule, int year, int month, int day, int daysInMonth) {
+    const int weekday = recurrenceEngineWeekdayForDate(year, month, day);
+    const int fromStart = (day - 1) / 7 + 1;
+    const int fromEnd = -((daysInMonth - day) / 7 + 1);
+    for (size_t i = 0; i < rule.byWeekdays.size(); ++i) {
+        const int ordinal = rule.byWeekdayOrdinals[i];
+        if (rule.byWeekdays[i] == weekday &&
+            (ordinal == 0 || ordinal == fromStart || ordinal == fromEnd)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool matchesMonthDay(const RecurrenceRule &rule, int day, int daysInMonth) {
+    return std::any_of(rule.byMonthDays.begin(), rule.byMonthDays.end(), [&](int wanted) {
+        return day == (wanted > 0 ? wanted : daysInMonth + wanted + 1);
+    });
+}
+
 std::vector<int> monthlyCandidateDays(const RecurrenceRule &rule,
                                       const LocalDateTime &masterLocal,
                                       int year, int month) {
@@ -110,9 +131,8 @@ std::vector<int> monthlyCandidateDays(const RecurrenceRule &rule,
 
     if (!rule.byWeekdays.empty()) {
         for (int day = 1; day <= daysInMonth; ++day) {
-            const int weekday = recurrenceEngineWeekdayForDate(year, month, day);
-            if (std::find(rule.byWeekdays.begin(), rule.byWeekdays.end(), weekday) !=
-                rule.byWeekdays.end()) {
+            if (matchesWeekday(rule, year, month, day, daysInMonth) &&
+                (rule.byMonthDays.empty() || matchesMonthDay(rule, day, daysInMonth))) {
                 days.push_back(day);
             }
         }
