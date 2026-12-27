@@ -20,6 +20,7 @@ struct RecurrenceRule {
     int64_t untilUtc = 0;
     std::vector<int> byWeekdays;
     std::vector<int> byMonthDays;
+    std::vector<int> byMonths;  // yearly rules only
     std::vector<int> bySetPositions;
 };
 

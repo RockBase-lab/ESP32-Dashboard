@@ -78,6 +78,9 @@ int64_t daysBeforeYear(int year) {
     for (int y = 1970; y < year; ++y) {
         days += isLeap(y) ? 366 : 365;
     }
+    for (int y = year; y < 1970; ++y) {
+        days -= isLeap(y) ? 366 : 365;
+    }
     return days;
 }
 
@@ -189,8 +192,8 @@ CalendarEventStatus parseStatus(const std::string &value) {
     return CalendarEventStatus::Unknown;
 }
 
-bool validEvent(const CalendarEvent &event) {
-    return !event.uid.empty() && event.startUtc > 0;
+bool validEvent(const CalendarEvent &event, bool hasStart) {
+    return !event.uid.empty() && hasStart;
 }
 
 void failParse(IcsParseResult &result, IcsParseError error) {
@@ -223,6 +226,7 @@ IcsParseResult IcsParser::parse(const std::string &sourceId, IcsByteReader &read
     bool inAlarm = false;
     CalendarEvent event;
     int64_t durationSeconds = 0;
+    bool hasStart = false;  // startUtc is 0 or negative for dates up to 1970
 
     while (true) {
         const IcsLogicalLine line = lines.next();
@@ -278,6 +282,7 @@ IcsParseResult IcsParser::parse(const std::string &sourceId, IcsByteReader &read
             event = CalendarEvent{};
             event.sourceId = sourceId;
             durationSeconds = 0;
+            hasStart = false;
             continue;
         }
         if (!inEvent) {
@@ -298,7 +303,10 @@ IcsParseResult IcsParser::parse(const std::string &sourceId, IcsByteReader &read
             if (event.allDay && event.endUtc == 0) {
                 event.endUtc = event.startUtc + 86400LL;
             }
-            if (!skipUntilEventEnd && validEvent(event) && sink.onEvent(event)) {
+            if (event.startUtc < 0 && event.endUtc == 0) {
+                event.endUtc = event.startUtc;  // no end, not one in 1970
+            }
+            if (!skipUntilEventEnd && validEvent(event, hasStart) && sink.onEvent(event)) {
                 ++result.eventCount;
             } else {
                 ++result.skippedCount;
@@ -328,6 +336,7 @@ IcsParseResult IcsParser::parse(const std::string &sourceId, IcsByteReader &read
                 continue;
             }
             event.startUtc = parsed.utc;
+            hasStart = true;
             event.allDay = parsed.allDay;
             event.startFloating = parsed.floating;
             event.startTzid = parsed.tzid;
