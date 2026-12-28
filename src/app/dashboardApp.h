@@ -136,6 +136,6 @@ private:
     static void _showErrorPage(IBoard &board, const char *title, const char *msg);
 
     // Utility: persist current page, shut radios/peripherals down, then enter deep sleep.
-    static void _enterScheduledSleep(IBoard &board, int refreshMinutes,
+    static void _enterScheduledSleep(IBoard &board, const AppConfig &cfg,
                                      DisplayPageState currentPage);
 };

@@ -252,8 +252,8 @@ All settings are stored in NVS flash and editable through the web portal:
 | UTC offset | `8` | Hours from UTC (e.g. `8` = UTC+8) |
 | Sleep interval | `30` min | Minutes between display refreshes, including the time awake |
 | Config window | `30` s | Seconds the web portal stays reachable after each wake (`0`–`600`, `0` = off) |
-| Bed time | `0` h | Hour to pause refreshing (24-h clock) |
-| Wake time | `6` h | Hour to resume refreshing |
+| Bed time | `0` h | Hour to pause refreshing (24-h clock); same as wake time = no pause |
+| Wake time | `6` h | Hour to resume refreshing; during the pause only one refresh, just after midnight |
 | Temperature unit | `C` | `C` / `F` |
 | Wind speed unit | `kmh` | `kmh` / `ms` / `mph` / `kn` |
 | Pressure unit | `hPa` | `hPa` / `inHg` / `mmHg` |

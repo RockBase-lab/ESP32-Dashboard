@@ -15,6 +15,7 @@
 #include "app/page/page_manager.h"
 #include "app/power/wake_coordinator.h"
 #include "app/render/render_coordinator.h"
+#include "app/scheduler/night_pause.h"
 #include "app/scheduler/refresh_interval.h"
 #include "app/scheduler/sync_scheduler.h"
 #include "app/security/secret_store.h"
@@ -1896,15 +1897,20 @@ DisplayPageState DashboardApp::_runConfigWindow(IBoard &board, PageManager &page
     return currentPage;
 }
 
-void DashboardApp::_enterScheduledSleep(IBoard &board, int refreshMinutes,
+void DashboardApp::_enterScheduledSleep(IBoard &board, const AppConfig &cfg,
                                         DisplayPageState currentPage) {
     // millis() starts from zero on every wake.
     const uint32_t awakeMs = millis();
-    const uint32_t sleepSeconds = sleepSecondsUntilRefresh(refreshMinutes, awakeMs);
+    const uint32_t untilRefresh = sleepSecondsUntilRefresh(cfg.sleepDuration, awakeMs);
+    const uint32_t sleepSeconds = sleepSecondsWithNightPause(untilRefresh, time(nullptr),
+                                                             cfg.bedTime, cfg.wakeTime);
     const uint64_t deepSleepUs = static_cast<uint64_t>(sleepSeconds) * 1000000ULL;
     log_i(TAG, "Sleeping for %u min %u s: refresh every %d min, awake for %u s",
           static_cast<unsigned>(sleepSeconds / 60U), static_cast<unsigned>(sleepSeconds % 60U),
-          refreshMinutes, static_cast<unsigned>(awakeMs / 1000U));
+          cfg.sleepDuration, static_cast<unsigned>(awakeMs / 1000U));
+    if (sleepSeconds != untilRefresh) {
+        log_i(TAG, "Night pause from %d:00 to %d:00", cfg.bedTime, cfg.wakeTime);
+    }
     const bool stored = savePersistedDisplayPage(currentPage);
     log_i(TAG, "Entering deep sleep: deepTimer=%llu us currentPage=%ld stored=%d",
           static_cast<unsigned long long>(deepSleepUs),
@@ -2008,7 +2014,7 @@ void DashboardApp::run() {
     if (!dataOk) {
         wifi.disconnect();
         log_i(TAG, "WiFi disconnected");
-        _enterScheduledSleep(board, cfg.sleepDuration, displayPage);
+        _enterScheduledSleep(board, cfg, displayPage);
         return;
     }
 
@@ -2086,5 +2092,5 @@ void DashboardApp::run() {
                                           calendarSnapshot, completedRequirements,
                                           cfg, localIP, capacity, false);
     }
-    _enterScheduledSleep(board, cfg.sleepDuration, finalPage);
+    _enterScheduledSleep(board, cfg, finalPage);
 }
