@@ -15,6 +15,7 @@
 #include "app/page/page_manager.h"
 #include "app/power/wake_coordinator.h"
 #include "app/render/render_coordinator.h"
+#include "app/scheduler/refresh_interval.h"
 #include "app/scheduler/sync_scheduler.h"
 #include "app/security/secret_store.h"
 #include "app/source/source_runtime_cache.h"
@@ -1895,8 +1896,15 @@ DisplayPageState DashboardApp::_runConfigWindow(IBoard &board, PageManager &page
     return currentPage;
 }
 
-void DashboardApp::_enterScheduledSleep(IBoard &board, uint64_t deepSleepUs,
+void DashboardApp::_enterScheduledSleep(IBoard &board, int refreshMinutes,
                                         DisplayPageState currentPage) {
+    // millis() starts from zero on every wake.
+    const uint32_t awakeMs = millis();
+    const uint32_t sleepSeconds = sleepSecondsUntilRefresh(refreshMinutes, awakeMs);
+    const uint64_t deepSleepUs = static_cast<uint64_t>(sleepSeconds) * 1000000ULL;
+    log_i(TAG, "Sleeping for %u min %u s: refresh every %d min, awake for %u s",
+          static_cast<unsigned>(sleepSeconds / 60U), static_cast<unsigned>(sleepSeconds % 60U),
+          refreshMinutes, static_cast<unsigned>(awakeMs / 1000U));
     const bool stored = savePersistedDisplayPage(currentPage);
     log_i(TAG, "Entering deep sleep: deepTimer=%llu us currentPage=%ld stored=%d",
           static_cast<unsigned long long>(deepSleepUs),
@@ -2000,10 +2008,7 @@ void DashboardApp::run() {
     if (!dataOk) {
         wifi.disconnect();
         log_i(TAG, "WiFi disconnected");
-        log_i(TAG, "Sleeping for %d minutes", cfg.sleepDuration);
-        _enterScheduledSleep(board,
-                             static_cast<uint64_t>(cfg.sleepDuration) * 60ULL * 1000000ULL,
-                             displayPage);
+        _enterScheduledSleep(board, cfg.sleepDuration, displayPage);
         return;
     }
 
@@ -2081,8 +2086,5 @@ void DashboardApp::run() {
                                           calendarSnapshot, completedRequirements,
                                           cfg, localIP, capacity, false);
     }
-    log_i(TAG, "Sleeping for %d minutes", cfg.sleepDuration);
-    _enterScheduledSleep(board,
-                         static_cast<uint64_t>(cfg.sleepDuration) * 60ULL * 1000000ULL,
-                         finalPage);
+    _enterScheduledSleep(board, cfg.sleepDuration, finalPage);
 }
