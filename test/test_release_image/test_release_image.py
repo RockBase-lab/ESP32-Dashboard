@@ -1,3 +1,4 @@
+import configparser
 import os
 import tempfile
 import unittest
@@ -8,6 +9,8 @@ from scripts.release_image import (
     parse_partition_table,
     release_filename,
 )
+
+PROJECT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
 
 
 class ReleaseImageTests(unittest.TestCase):
@@ -53,6 +56,25 @@ littlefs, data, spiffs, 0x820000, 0x7E0000,
         self.assertEqual("esptool.py", command[1])
         self.assertEqual(["--chip", "esp32s3", "merge-bin"], command[2:5])
         self.assertIn("0x20000", command)
+
+
+class UploadLayoutTests(unittest.TestCase):
+    def test_upload_writes_boot_app0_to_the_ota_partition(self):
+        # The default address, 0xe000, is in the middle of the larger NVS
+        # partition: every upload would erase some of the settings there.
+        config = configparser.ConfigParser(interpolation=None, strict=False)
+        config.read(os.path.join(PROJECT_DIR, "platformio.ini"), encoding="utf-8")
+        checked = 0
+        for name in config.sections():
+            table = config[name].get("board_build.partitions", "")
+            path = os.path.join(PROJECT_DIR, table)
+            if not os.path.isfile(path):
+                continue  # a table that comes with the framework
+            address = config[name].get("board_upload.arduino.boot_app0", "0xe000")
+            with self.subTest(env=name):
+                self.assertEqual(parse_partition_table(path)["otadata"].offset, int(address, 0))
+            checked += 1
+        self.assertGreater(checked, 0)
 
 
 if __name__ == "__main__":
