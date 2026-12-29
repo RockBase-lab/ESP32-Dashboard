@@ -139,13 +139,11 @@ bool LittleFsCacheBackend::readFile(const std::string &path, std::vector<uint8_t
     if (!file) {
         return false;
     }
-    out.clear();
-    out.reserve(static_cast<size_t>(file.size()));
-    while (file.available()) {
-        out.push_back(static_cast<uint8_t>(file.read()));
-    }
+    // One call for the whole file: reading single bytes takes about 50 us each.
+    out.resize(static_cast<size_t>(file.size()));
+    const size_t bytesRead = out.empty() ? 0 : file.read(out.data(), out.size());
     file.close();
-    return true;
+    return bytesRead == out.size();
 }
 
 bool LittleFsCacheBackend::writeFile(const std::string &path, const std::vector<uint8_t> &data) {
