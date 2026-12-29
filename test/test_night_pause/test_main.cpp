@@ -43,19 +43,20 @@ void test_no_pause_by_day_or_when_switched_off() {
 }
 
 void test_default_pause_starts_with_the_new_day() {
-    TEST_ASSERT_EQUAL_STRING("16 00:01", next(at(1, 15, 23, 40), 0, 6).c_str());
-    TEST_ASSERT_EQUAL_STRING("16 06:00", next(at(1, 16, 0, 2), 0, 6).c_str());
+    TEST_ASSERT_EQUAL_STRING("16 00:05", next(at(1, 15, 23, 40), 0, 6).c_str());
+    TEST_ASSERT_EQUAL_STRING("16 06:00", next(at(1, 16, 0, 7), 0, 6).c_str());
     TEST_ASSERT_EQUAL_STRING("16 06:00", next(at(1, 16, 3, 15), 0, 6).c_str());  // button
     TEST_ASSERT_EQUAL_STRING("16 06:20", next(at(1, 16, 5, 50), 0, 6).c_str());
-    // Woken a little too early: once more, after at least a minute.
-    TEST_ASSERT_EQUAL_STRING("16 00:01", next(at(1, 15, 23, 59, 50), 0, 6).c_str());
+    // Woken too early by a fast clock: once more.
+    TEST_ASSERT_EQUAL_STRING("16 00:05", next(at(1, 15, 23, 59, 50), 0, 6).c_str());
+    TEST_ASSERT_EQUAL_STRING("16 00:05", next(at(1, 16, 0, 2), 0, 6).c_str());
 }
 
 void test_pause_over_midnight_refreshes_once_for_the_new_day() {
-    TEST_ASSERT_EQUAL_STRING("16 00:01", next(at(1, 15, 22, 40), 23, 7).c_str());
-    TEST_ASSERT_EQUAL_STRING("16 00:01", next(at(1, 15, 23, 20), 23, 7).c_str());
-    TEST_ASSERT_EQUAL_STRING("16 07:00", next(at(1, 16, 0, 3), 23, 7).c_str());
-    TEST_ASSERT_EQUAL_STRING("01 00:01", next(at(12, 31, 23, 40), 23, 7).c_str());
+    TEST_ASSERT_EQUAL_STRING("16 00:05", next(at(1, 15, 22, 40), 23, 7).c_str());
+    TEST_ASSERT_EQUAL_STRING("16 00:05", next(at(1, 15, 23, 20), 23, 7).c_str());
+    TEST_ASSERT_EQUAL_STRING("16 07:00", next(at(1, 16, 0, 7), 23, 7).c_str());
+    TEST_ASSERT_EQUAL_STRING("01 00:05", next(at(12, 31, 23, 40), 23, 7).c_str());
 }
 
 void test_pause_after_midnight_and_by_day() {
@@ -65,13 +66,13 @@ void test_pause_after_midnight_and_by_day() {
 
 void test_long_interval_skips_over_or_ends_in_the_pause() {
     TEST_ASSERT_EQUAL_STRING("16 08:00", next(at(1, 15, 20, 0), 23, 7, 12 * 3600).c_str());
-    TEST_ASSERT_EQUAL_STRING("16 00:01", next(at(1, 15, 20, 0), 23, 7, 8 * 3600).c_str());
+    TEST_ASSERT_EQUAL_STRING("16 00:05", next(at(1, 15, 20, 0), 23, 7, 8 * 3600).c_str());
 }
 
 void test_wake_hour_is_right_when_clocks_change() {
     // Rome: 28 March 2027 02:00 -> 03:00, 31 October 2027 03:00 -> 02:00.
-    TEST_ASSERT_EQUAL_STRING("28 06:00", next(at(3, 28, 0, 2), 0, 6).c_str());
-    TEST_ASSERT_EQUAL_STRING("31 06:00", next(at(10, 31, 0, 2), 0, 6).c_str());
+    TEST_ASSERT_EQUAL_STRING("28 06:00", next(at(3, 28, 0, 7), 0, 6).c_str());
+    TEST_ASSERT_EQUAL_STRING("31 06:00", next(at(10, 31, 0, 7), 0, 6).c_str());
 }
 
 void setup() {

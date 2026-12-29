@@ -12,7 +12,9 @@
 inline uint32_t sleepSecondsWithNightPause(uint32_t sleepSeconds, time_t now, int bedHour,
                                            int wakeHour) {
     constexpr time_t kClockIsSet = 1600000000;
-    constexpr int kSecondsAfterMidnight = 60;
+    // The clock may run about 1% fast in deep sleep. Waking up before midnight
+    // would leave the old date on the display until the morning.
+    constexpr int kMinutesAfterMidnight = 5;
     const auto validHour = [](int hour) { return hour >= 0 && hour <= 23; };
     if (now < kClockIsSet || bedHour == wakeHour || !validHour(bedHour) || !validHour(wakeHour)) {
         return sleepSeconds;
@@ -29,18 +31,18 @@ inline uint32_t sleepSecondsWithNightPause(uint32_t sleepSeconds, time_t now, in
     }
 
     // mktime() takes care of daylight saving time.
-    const auto localTime = [](struct tm day, int addDays, int hour, int second) {
+    const auto localTime = [](struct tm day, int addDays, int hour, int minute) {
         day.tm_mday += addDays;
         day.tm_hour = hour;
-        day.tm_min = 0;
-        day.tm_sec = second;
+        day.tm_min = minute;
+        day.tm_sec = 0;
         day.tm_isdst = -1;
         return mktime(&day);
     };
     const bool beforeMidnight = overMidnight && local.tm_hour >= bedHour;
     time_t next = localTime(local, beforeMidnight ? 1 : 0, wakeHour, 0);
     if (overMidnight || bedHour == 0) {
-        const time_t newDay = localTime(local, beforeMidnight ? 1 : 0, 0, kSecondsAfterMidnight);
+        const time_t newDay = localTime(local, beforeMidnight ? 1 : 0, 0, kMinutesAfterMidnight);
         if (newDay > now) {
             next = newDay;
         }
