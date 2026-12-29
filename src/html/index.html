@@ -332,7 +332,7 @@ input:focus, select:focus, textarea:focus { border-color: var(--rb-primary); box
     </div>
     <div class="grid">
       <div class="panel span-6"><div class="panel-head"><div class="panel-title">WiFi</div></div><div class="panel-body form-grid"><label>SSID</label><input id="d_WifiSSID"><label>Password</label><input id="d_WifiPSWD" type="password" placeholder="Leave unchanged"></div></div>
-      <div class="panel span-6"><div class="panel-head"><div class="panel-title">Schedule</div></div><div class="panel-body form-grid"><label>Refresh minutes</label><input id="d_SleepMin" type="number" min="1"><label>Bed hour</label><input id="d_BedTime" type="number" min="0" max="23"><label>Wake hour</label><input id="d_WakeTime" type="number" min="0" max="23"><label>Config window sec</label><input id="d_PortalSec" type="number" min="0" max="600"></div></div>
+      <div class="panel span-6"><div class="panel-head"><div class="panel-title">Schedule</div></div><div class="panel-body form-grid"><label>Refresh minutes</label><input id="d_SleepMin" type="number" min="1"><label>Bed hour</label><input id="d_BedTime" type="number" min="0" max="23"><label>Wake hour</label><input id="d_WakeTime" type="number" min="0" max="23"><div class="field-note">No refresh from bed to wake hour, except once after midnight. Same hour = no night pause.</div><label>Config window sec</label><input id="d_PortalSec" type="number" min="0" max="600"></div></div>
       <div class="panel span-6"><div class="panel-head"><div class="panel-title">Display</div></div><div class="panel-body form-grid"><label>Time format</label><select id="d_TimeFmt"><option value="%H:%M">24-hour</option><option value="%I:%M %p">12-hour</option></select><label>Date format</label><select id="d_DateFmt"><option value="%a, %B %e">Mon, July 20</option><option value="%Y/%m/%d">2026/07/20</option><option value="%Y-%m-%d">2026-07-20</option></select><label>Language</label><select id="d_Language"><option value="en_US">English</option><option value="zh_CN">Chinese</option></select></div></div>
       <div class="panel span-6"><div class="panel-head"><div class="panel-title">Units</div></div><div class="panel-body form-grid"><label>Temperature</label><select id="d_UnitsTemp"><option value="C">Celsius</option><option value="F">Fahrenheit</option></select><div class="field-note">Applies to Weather Home, Weather Today, Weekly Weather, and Indoor Climate / 同步所有温度页面。</div><label>Pressure</label><select id="d_UnitsPres"><option value="hPa">hPa</option><option value="inHg">inHg</option><option value="mmHg">mmHg</option></select><label>Distance</label><select id="d_UnitsDist"><option value="km">km</option><option value="mi">miles</option></select></div></div>
       <div class="panel span-6"><div class="panel-head"><div class="panel-title">Timezone</div></div><div class="panel-body form-grid"><label>City</label><select id="d_TzCity" onchange="applyDeviceTzCity()"></select><label>IANA timezone</label><input id="d_TzId" placeholder="Asia/Shanghai"><div class="field-note">Format: IANA ID exactly as in the city list (case-sensitive, e.g. Europe/Berlin). Only zones from the list work — the device has no full timezone database. "UTC+1" style is NOT supported; for UTC+1 pick Berlin or Paris. Sets both the device clock offset and the Home timezone used by page headers. / 格式：与城市列表完全一致的 IANA ID（区分大小写，如 Europe/Berlin）。设备没有完整时区数据库，仅支持列表内的时区；不支持 "UTC+1" 写法，UTC+1 请选择 Berlin 或 Paris。保存时同时写入设备时钟偏移与页眉 Home 时区。</div></div></div>
@@ -713,6 +713,10 @@ function renderSourceVisibility() {
   });
 }
 
+function readHour(id, fallback) {
+  var hour = parseInt(getVal(id), 10);
+  return hour >= 0 && hour <= 23 ? hour : fallback;
+}
 function loadSources() {
   var names = ['weather','calendar','news','finance','portfolio','economic','time','focus','indoor'];
   return Promise.all(names.map(function(n){ return api('/api/sources/' + n).then(function(d){ state.sources[n] = d; }).catch(function(){ state.sources[n] = {}; }); })).then(function(){ fillSources(); renderSourceVisibility(); });
@@ -785,8 +789,8 @@ function syncNow() {
 }
 function saveDevice() {
   var data = {
-    WifiSSID:getVal('d_WifiSSID'), SleepMin:parseInt(getVal('d_SleepMin'),10)||30, BedTime:parseInt(getVal('d_BedTime'),10)||0,
-    WakeTime:parseInt(getVal('d_WakeTime'),10)||6, PortalSec:parseInt(getVal('d_PortalSec'),10)||0, TimeFmt:getVal('d_TimeFmt'),
+    WifiSSID:getVal('d_WifiSSID'), SleepMin:parseInt(getVal('d_SleepMin'),10)||30, BedTime:readHour('d_BedTime', 0),
+    WakeTime:readHour('d_WakeTime', 6), PortalSec:parseInt(getVal('d_PortalSec'),10)||0, TimeFmt:getVal('d_TimeFmt'),
     DateFmt:getVal('d_DateFmt'), Language:getVal('d_Language'), UnitsTemp:getVal('d_UnitsTemp'), UnitsPres:getVal('d_UnitsPres'), UnitsDist:getVal('d_UnitsDist')
   };
   var pwd = getVal('d_WifiPSWD'); if (pwd) data.WifiPSWD = pwd;
