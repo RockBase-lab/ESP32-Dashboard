@@ -132,6 +132,38 @@ void test_monthly_bysetpos_expands_last_weekday_of_month() {
     TEST_ASSERT_EQUAL_INT64(1790758800LL, expanded[2].startUtc);
 }
 
+void test_unsupported_rule_does_not_affect_other_events() {
+    CalendarEvent hourly;
+    hourly.uid = "hourly";
+    hourly.summary = "Hourly";
+    hourly.startUtc = 1784714400;  // 2026-07-22 10:00 UTC
+    hourly.endUtc = hourly.startUtc + 900;
+    hourly.rrule = "FREQ=HOURLY;INTERVAL=2";
+    CalendarEvent weekly = hourly;
+    weekly.uid = "weekly";
+    weekly.summary = "Weekly";
+    weekly.startUtc = hourly.startUtc - 28LL * 86400LL + 3600;
+    weekly.endUtc = weekly.startUtc + 900;
+    weekly.rrule = "FREQ=WEEKLY";
+
+    RecurrenceWindow window;
+    window.startUtc = hourly.startUtc - 86400;
+    window.endUtc = hourly.startUtc + 8LL * 86400LL;
+    window.seedUtc = hourly.startUtc;
+    window.capacity = 20;
+    SourceState state = SourceState::Ok;
+    const auto events = RecurrenceEngine().expand({hourly, weekly}, window, "Etc/UTC", state);
+
+    TEST_ASSERT_EQUAL(static_cast<int>(SourceState::Parse), static_cast<int>(state));
+    TEST_ASSERT_EQUAL_UINT32(3, events.size());
+    // The first date of the unsupported event is still known.
+    TEST_ASSERT_EQUAL_STRING("Hourly", events[0].summary.c_str());
+    TEST_ASSERT_EQUAL_INT64(hourly.startUtc, events[0].startUtc);
+    TEST_ASSERT_EQUAL_STRING("Weekly", events[1].summary.c_str());
+    TEST_ASSERT_EQUAL_INT64(hourly.startUtc + 3600, events[1].startUtc);
+    TEST_ASSERT_EQUAL_STRING("Weekly", events[2].summary.c_str());
+}
+
 void setup() {
     UNITY_BEGIN();
     RUN_TEST(test_weekly_rule_expands_count_in_window);
@@ -140,6 +172,7 @@ void setup() {
     RUN_TEST(test_global_capacity_sets_limit_state);
     RUN_TEST(test_monthly_bymonthday_expands_fixed_month_dates);
     RUN_TEST(test_monthly_bysetpos_expands_last_weekday_of_month);
+    RUN_TEST(test_unsupported_rule_does_not_affect_other_events);
     UNITY_END();
 }
 

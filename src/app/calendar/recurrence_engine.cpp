@@ -279,8 +279,8 @@ std::vector<CalendarEvent> RecurrenceEngine::expand(const std::vector<CalendarEv
         const int64_t duration = occurrenceDuration(master);
         RecurrenceRule rule;
         if (!master.rrule.empty() && !parseRecurrenceRule(master.rrule, rule)) {
+            // Only the first date is known. The other events are not affected.
             state = SourceState::Parse;
-            continue;
         }
 
         const int fallbackWeekday = dayOfWeek(master.startUtc);
