@@ -186,18 +186,20 @@ void WifiManager::syncTime(int utcOffsetHours) {
         log_i(TAG, "NTP trying: %s", server);
 
         esp_sntp_stop();
+        sntp_set_sync_status(SNTP_SYNC_STATUS_RESET);
         configTime(offsetSec, 0, server);
 
         bool synced = false;
         for (uint8_t retry = 0; retry < NTP_MAX_RETRIES && !synced; retry++) {
             unsigned long start = millis();
-            struct tm tm_info;
+            // The clock keeps running in deep sleep, so a valid time does not
+            // mean that this server has answered.
             while (millis() - start < (unsigned long)NTP_SERVER_TIMEOUT_MS) {
-                if (getLocalTime(&tm_info) && tm_info.tm_year > 120) {
+                if (sntp_get_sync_status() == SNTP_SYNC_STATUS_COMPLETED) {
                     synced = true;
                     break;
                 }
-                delay(200);
+                delay(50);
             }
         }
 
