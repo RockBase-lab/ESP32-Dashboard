@@ -700,9 +700,9 @@ CalendarPageSnapshot syncCalendarPageSnapshot(const AppConfig &cfg, int64_t nowU
           static_cast<unsigned>(window.capacity),
           sourceStateName(recurrenceState));
     if (recurrenceState != SourceState::Ok) {
-        log_w(TAG, "Calendar recurrence expansion state=%u, using parsed events",
-              static_cast<unsigned>(recurrenceState));
-        events = rawEvents;
+        // The parsed events would be worse: only the first date of every series.
+        log_w(TAG, "Calendar recurrence: some events are missing, state=%s",
+              sourceStateName(recurrenceState));
     }
 
     CalendarPageSnapshot snapshot =
