@@ -41,6 +41,7 @@
 #include "app/wifi/wifi_manager.h"
 #include "app/web/web_server.h"
 #include "app/locale/locale_mgr.h"
+#include "utils/helper.h"
 #include "utils/logger.h"
 #include <DNSServer.h>
 #include <LittleFS.h>
@@ -1916,6 +1917,9 @@ void DashboardApp::_enterScheduledSleep(IBoard &board, uint64_t deepSleepUs,
 // ═════════════════════════════════════════════════════════════════════════════
 void DashboardApp::run() {
     _detectWakeup(); // must be first — times button press before board.init()
+    // By default only allocations above 4 KB go to PSRAM. The texts of a few
+    // hundred calendar events would fill the internal RAM that WiFi needs.
+    initPsramHeap();
 
     IBoard &board = getBoard();
     board.init();
